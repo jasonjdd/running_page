@@ -55,7 +55,7 @@ function Dashboard() {
   const routeSectionRef = useRef<HTMLDivElement>(null);
   const activities = getActivityData() as Activity[];
   const { dark, toggle } = useTheme();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [filter] = useState('all' as const);
   const [year, setYear] = useState<number | null>(null);
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
@@ -85,6 +85,17 @@ function Dashboard() {
   }, []);
 
   const [currentYear] = useState(() => new Date().getFullYear());
+  // Data freshness: date of the most recent activity in the synced dataset
+  const latestActivityDate = useMemo(
+    () =>
+      activities.length > 0
+        ? activities
+            .map((a) => a.start_date_local.slice(0, 10))
+            .sort()
+            .at(-1)
+        : null,
+    [activities]
+  );
   const years = useMemo(() => getAvailableYears(activities), [activities]);
   const filtered = useFilteredActivities(activities, filter, year);
   const heatmapYear = year ?? years[0] ?? currentYear;
@@ -236,7 +247,15 @@ function Dashboard() {
       </Suspense>
 
       <footer className="border-t border-[var(--color-border)] py-6 text-center text-sm text-[var(--color-muted)]">
-        &copy; {currentYear} Running Page 3.0
+        &copy; {currentYear} Jason · Running Page
+        {latestActivityDate && (
+          <>
+            {' · '}
+            {locale === 'zh'
+              ? `数据更新至 ${latestActivityDate}（最新活动日期）`
+              : `Data through ${latestActivityDate} (latest activity)`}
+          </>
+        )}
       </footer>
     </div>
   );

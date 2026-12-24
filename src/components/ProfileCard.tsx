@@ -3,6 +3,7 @@ import type { Activity, SportFilter } from '../types';
 import { useLocale } from '../hooks/useLocale';
 import {
   formatDistance,
+  formatDuration,
   parseMovingTime,
   extractProvince,
 } from '../hooks/useActivities';
@@ -227,12 +228,23 @@ export const ProfileCard = memo(function ProfileCard({
             {locale === 'zh' ? '最近活动' : 'Latest Activity'}
           </p>
           <p className="text-sm font-medium">
-            {latest.type === 'Run' ? '🏃 ' : '🚴 '}
+            {latest.type === 'Run' || latest.type === 'Trail Run'
+              ? '🏃 '
+              : latest.type === 'Train' || latest.type === 'training'
+                ? '🏋️ '
+                : latest.type === 'Swim'
+                  ? '🏊 '
+                  : latest.type === 'Ride'
+                    ? '🚴 '
+                    : '📌 '}
             {latest.name || (latest.type === 'Run' ? 'Run' : 'Ride')}
             <span className="font-normal text-[var(--color-muted)]">
               {' '}
-              · {formatDistance(latest.distance)} km ·{' '}
-              {formatDate(latest.start_date_local)}
+              ·{' '}
+              {latest.distance > 0
+                ? `${formatDistance(latest.distance)} km`
+                : formatDuration(latest.moving_time)}{' '}
+              · {formatDate(latest.start_date_local)}
             </span>
           </p>
         </div>

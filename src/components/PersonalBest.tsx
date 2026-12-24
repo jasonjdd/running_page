@@ -92,28 +92,30 @@ export const PersonalBest = memo(function PersonalBest({
       </h3>
 
       <div className="divide-y divide-[var(--color-border)]">
-        {bests.map(({ key, activity, time }) => (
-          <button
-            type="button"
-            disabled={!activity || !onSelectActivity}
-            key={key}
-            className={`flex w-full items-center justify-between gap-3 py-2 text-left ${
-              activity
-                ? '-mx-2 cursor-pointer rounded-lg px-2 transition-colors hover:bg-[var(--color-bg)]'
-                : ''
-            }`}
-            onClick={() => activity && onSelectActivity?.(activity)}
-          >
-            <span className="text-xs text-[var(--color-text)]">
-              {labels[key]}
-            </span>
-            <span
-              className={`font-mono text-xs font-bold ${activity ? 'text-[var(--color-accent)]' : 'text-[var(--color-muted)]'}`}
+        {bests
+          .filter(({ activity }) => activity !== null)
+          .map(({ key, activity, time }) => (
+            <button
+              type="button"
+              disabled={!activity || !onSelectActivity}
+              key={key}
+              className={`flex w-full items-center justify-between gap-3 py-2 text-left ${
+                activity
+                  ? '-mx-2 cursor-pointer rounded-lg px-2 transition-colors hover:bg-[var(--color-bg)]'
+                  : ''
+              }`}
+              onClick={() => activity && onSelectActivity?.(activity)}
             >
-              {activity ? formatTime(time) : '--'}
-            </span>
-          </button>
-        ))}
+              <span className="text-xs text-[var(--color-text)]">
+                {labels[key]}
+              </span>
+              <span
+                className={`font-mono text-xs font-bold ${activity ? 'text-[var(--color-accent)]' : 'text-[var(--color-muted)]'}`}
+              >
+                {activity ? formatTime(time) : '--'}
+              </span>
+            </button>
+          ))}
       </div>
     </div>
   );

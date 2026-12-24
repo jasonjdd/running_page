@@ -291,6 +291,42 @@ export const StatsCards = memo(function StatsCards({
   };
 
   const unit = filter === 'Run' ? t('runs') : t('activities');
+  // Goal scope label: 'all' sums distance across every sport (strength adds
+  // count/time but 0 km), so label it explicitly to avoid confusion with
+  // the run-only weekly/monthly running stats card.
+  const scopeLabel =
+    filter === 'all'
+      ? locale === 'zh'
+        ? '全部运动'
+        : 'All sports'
+      : filter === 'Run'
+        ? locale === 'zh'
+          ? '仅跑步'
+          : 'Runs only'
+        : filter;
+  // Progress status line: percent complete, plus over-goal amount once reached
+  const goalStatus = (value: number, goalValue: number) => {
+    if (goalValue <= 0) return null;
+    const pct = Math.round((value / goalValue) * 100);
+    if (value < goalValue) {
+      return (
+        <p className="mt-1.5 text-xs text-[var(--color-muted)]">
+          {locale === 'zh' ? `已完成 ${pct}%` : `${pct}% complete`}
+        </p>
+      );
+    }
+    const over =
+      goal.unit === 'time'
+        ? formatHours(value - goalValue)
+        : `${formatDistance(value - goalValue)} km`;
+    return (
+      <p className="mt-1.5 text-xs font-medium text-emerald-500">
+        {locale === 'zh'
+          ? `✓ 已达成目标 · ${pct}% · 超出 ${over}`
+          : `✓ Goal reached · ${pct}% · ${over} over`}
+      </p>
+    );
+  };
 
   const todayIdx = (now.getDay() + 6) % 7; // Mon=0 … Sun=6
   const visualWeekStart = new Date(now.getTime() - todayIdx * 86400000);
@@ -340,7 +376,7 @@ export const StatsCards = memo(function StatsCards({
               d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
             />
           </svg>
-          {t('yearlyGoal')}
+          {t('yearlyGoal')} · {scopeLabel}
         </p>
         <p className="font-mono text-3xl font-bold whitespace-nowrap">
           {goal.unit === 'time'
@@ -380,6 +416,10 @@ export const StatsCards = memo(function StatsCards({
           </span>
           <span>{formatHours(yearSeconds)}</span>
         </div>
+        {goalStatus(
+          goal.unit === 'time' ? yearSeconds : yearDistance,
+          goal.unit === 'time' ? yearGoalMins * 60 : yearGoalMeters
+        )}
         <p
           className={`mt-1.5 text-xs ${yearDiff >= 0 ? 'text-emerald-500' : 'text-red-400'}`}
         >
@@ -407,7 +447,7 @@ export const StatsCards = memo(function StatsCards({
               d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
             />
           </svg>
-          {t('monthlyGoal')}
+          {t('monthlyGoal')} · {scopeLabel}
         </p>
         <p className="font-mono text-3xl font-bold whitespace-nowrap">
           {goal.unit === 'time'
@@ -447,6 +487,10 @@ export const StatsCards = memo(function StatsCards({
           </span>
           <span>{formatHours(monthSeconds)}</span>
         </div>
+        {goalStatus(
+          goal.unit === 'time' ? monthSeconds : monthDistance,
+          goal.unit === 'time' ? monthGoalMins * 60 : monthGoalMeters
+        )}
         <p
           className={`mt-1.5 text-xs ${monthDiff >= 0 ? 'text-emerald-500' : 'text-red-400'}`}
         >
@@ -474,7 +518,7 @@ export const StatsCards = memo(function StatsCards({
               d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
             />
           </svg>
-          {locale === 'zh' ? '周目标' : 'WEEKLY GOAL'}
+          {locale === 'zh' ? '周目标' : 'WEEKLY GOAL'} · {scopeLabel}
         </p>
         <p className="font-mono text-3xl font-bold whitespace-nowrap">
           {goal.unit === 'time'
@@ -511,6 +555,10 @@ export const StatsCards = memo(function StatsCards({
           </span>
           <span>{formatHours(weekSeconds)}</span>
         </div>
+        {goalStatus(
+          goal.unit === 'time' ? weekSeconds : weekDistance,
+          goal.unit === 'time' ? weekGoalMins * 60 : weekGoalMeters
+        )}
         <p
           className={`mt-1.5 text-xs ${weekDiff >= 0 ? 'text-emerald-500' : 'text-red-400'}`}
         >
@@ -549,7 +597,7 @@ export const StatsCards = memo(function StatsCards({
           <p className="font-mono text-3xl font-bold">
             {currentStreak}
             <span className="ml-1 text-base font-normal text-[var(--color-muted)]">
-              {t('days')}
+              {locale === 'zh' ? '天连续运动' : 'day activity streak'}
             </span>
           </p>
         </div>
@@ -570,8 +618,8 @@ export const StatsCards = memo(function StatsCards({
                 {currentWeekStreak}
               </span>
             </div>
-            <span className="-mt-0.5 text-[11px] font-medium text-[var(--color-muted)]">
-              {t('weeks')}
+            <span className="-mt-0.5 text-[11px] font-medium whitespace-nowrap text-[var(--color-muted)]">
+              {locale === 'zh' ? '周连续' : 'week streak'}
             </span>
           </div>
           <div className="flex flex-1 items-center gap-1.5">
@@ -640,8 +688,9 @@ export const StatsCards = memo(function StatsCards({
               d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"
             />
           </svg>
-          {t('longest')}: {longestStreak} {t('days')} / {longestWeekStreak}{' '}
-          {t('weeks')}
+          {t('longest')}: {longestStreak}{' '}
+          {locale === 'zh' ? '天连续运动' : 'day streak'} / {longestWeekStreak}{' '}
+          {locale === 'zh' ? '周连续' : 'week streak'}
         </div>
       </div>
     </div>

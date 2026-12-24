@@ -17,10 +17,25 @@ const PAGE_SIZE = 16;
 
 type DistanceFilter = 'all' | '10' | '20' | '40';
 
+// Pace with a sport-appropriate unit: swimming is per 100 m, others per km
+function formatPaceWithUnit(type: string, speedMs: number): string {
+  if (!speedMs) return '--';
+  if (type === 'Swim') {
+    const totalSeconds = Math.round(100 / speedMs);
+    const min = Math.floor(totalSeconds / 60);
+    const sec = totalSeconds % 60;
+    return `${min}:${sec.toString().padStart(2, '0')} /100m`;
+  }
+  return `${formatPace(speedMs)} /km`;
+}
+
 function typeIcon(type: string): string {
   const icons: Record<string, string> = {
     Run: '🏃',
+    'Trail Run': '⛰️',
     Train: '🏋️',
+    training: '🏋️',
+    JumpRope: '🪢',
     Ride: '🚴',
     Swim: '🏊',
     Walk: '🚶',
@@ -226,16 +241,25 @@ export function ActivityLog({
                 </td>
                 <td className="py-3">{a.name || t('run')}</td>
                 <td className="py-3 font-mono font-medium">
-                  {(a.distance / 1000).toFixed(1)}
-                  <span className="ml-1 text-xs font-normal text-[var(--color-muted)]">
-                    km
-                  </span>
+                  {a.distance > 0 ? (
+                    <>
+                      {(a.distance / 1000).toFixed(1)}
+                      <span className="ml-1 text-xs font-normal text-[var(--color-muted)]">
+                        km
+                      </span>
+                    </>
+                  ) : (
+                    // No-distance sports (e.g. strength): show duration
+                    <span className="font-normal text-[var(--color-muted)]">
+                      {formatDuration(a.moving_time)}
+                    </span>
+                  )}
                 </td>
                 <td className="py-3 text-[var(--color-muted)]">
                   {formatDuration(a.moving_time)}
                 </td>
                 <td className="py-3 text-[var(--color-muted)]">
-                  {formatPace(a.average_speed)}
+                  {formatPaceWithUnit(a.type, a.average_speed)}
                 </td>
                 <td className="py-3 text-[var(--color-muted)]">
                   {a.average_heartrate ? Math.round(a.average_heartrate) : '--'}

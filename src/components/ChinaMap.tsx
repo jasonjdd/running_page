@@ -73,7 +73,13 @@ export const ChinaMap = memo(function ChinaMap({
   // Lazy-load GeoJSON to keep initial bundle small
   useEffect(() => {
     import('../assets/china-provinces.json').then((mod) => {
-      setFeatures((mod.default as { features: GeoFeature[] }).features);
+      // Drop blank / non-province entries (GeoJSON has an unnamed feature,
+      // which inflated the denominator to 35 and rendered an empty shape)
+      setFeatures(
+        (mod.default as { features: GeoFeature[] }).features.filter((feature) =>
+          feature.properties.name?.trim()
+        )
+      );
     });
   }, []);
 
@@ -96,7 +102,15 @@ export const ChinaMap = memo(function ChinaMap({
     return map;
   }, [activities]);
 
-  const visitedCount = provinceCount.size;
+  const validProvinceNames = useMemo(
+    () => new Set(features.map((feature) => feature.properties.name)),
+    [features]
+  );
+  const visitedCount =
+    features.length > 0
+      ? [...provinceCount.keys()].filter((name) => validProvinceNames.has(name))
+          .length
+      : provinceCount.size;
   const displayProvince = hoveredProvince ?? selectedProvince;
   const displayCount = displayProvince
     ? (provinceCount.get(displayProvince) ?? 0)
@@ -147,7 +161,7 @@ export const ChinaMap = memo(function ChinaMap({
                 {visitedCount}
               </span>
               <span>
-                / {features.length || 35}{' '}
+                / {features.length || 34}{' '}
                 {locale === 'zh' ? '省份' : 'provinces'}
               </span>
             </>
