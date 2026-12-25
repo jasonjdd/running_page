@@ -10,7 +10,6 @@ import {
 import { useLocale } from '../hooks/useLocale';
 
 const MAX_VISIBLE_YEARS = 10;
-const HEATMAP_WEEK_WIDTH_PX = 15;
 const weekdayIds = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 interface HeatmapProps {
@@ -351,7 +350,7 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
       ref={captureRef}
       role="region"
       aria-label={heatmapTitle}
-      className="heatmap-card max-w-full overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5"
+      className="heatmap-card max-w-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5"
     >
       <style>{`
         @keyframes fadeSlideIn {
@@ -503,13 +502,6 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
           </button>
         </div>
       </div>
-
-      <p
-        data-export-hidden
-        className="heatmap-scroll-hint mb-2 text-xs text-[var(--color-muted)]"
-      >
-        {locale === 'zh' ? '左右滑动查看全年' : 'Swipe to see the full year'}
-      </p>
       {/* Year grid(s) */}
       <div
         className={
@@ -520,7 +512,7 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
         {yearData.map(({ year: yr, grid, max, monthPositions, stats }, idx) => (
           <div
             key={yr}
-            className="heatmap-year-row min-w-[810px]"
+            className="heatmap-year-row w-full min-w-0"
             style={{ animationDelay: `${idx * 60}ms` }}
           >
             {/* Year label when showing all */}
@@ -542,11 +534,8 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
                 return (
                   <div
                     key={m.label}
-                    className="text-xs text-[var(--color-muted)]"
-                    style={{
-                      width: `${span * HEATMAP_WEEK_WIDTH_PX}px`,
-                      minWidth: `${span * HEATMAP_WEEK_WIDTH_PX}px`,
-                    }}
+                    className="min-w-0 text-xs text-[var(--color-muted)]"
+                    style={{ flexGrow: span, flexBasis: 0 }}
                   >
                     {locale === 'zh'
                       ? `${m.label}月`
@@ -580,7 +569,10 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
                 ))}
               </div>
               {grid.map((week) => (
-                <div key={week[0].date} className="flex flex-col gap-[3px]">
+                <div
+                  key={week[0].date}
+                  className="flex min-w-0 flex-1 flex-col gap-[3px]"
+                >
                   {week.map((day) => {
                     const bgColor =
                       day.distance === 0
@@ -602,7 +594,7 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
                         disabled={!day.activities.length}
                         aria-label={titleText}
                         key={day.date}
-                        className="heatmap-day h-3 w-3 shrink-0 rounded-sm transition-colors hover:ring-1 hover:ring-[var(--color-muted)]"
+                        className="heatmap-day aspect-square w-full shrink-0 rounded-sm transition-colors hover:ring-1 hover:ring-[var(--color-muted)]"
                         style={{ backgroundColor: bgColor }}
                         title={titleText}
                         onClick={() => {
