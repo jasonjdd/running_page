@@ -351,7 +351,7 @@ export const ContributionHeatmap = memo(function ContributionHeatmap({
       ref={captureRef}
       role="region"
       aria-label={heatmapTitle}
-      className="heatmap-card overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5"
+      className="heatmap-card max-w-full overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5"
     >
       <style>{`
         @keyframes fadeSlideIn {

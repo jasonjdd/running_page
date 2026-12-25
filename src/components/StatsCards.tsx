@@ -359,7 +359,7 @@ export const StatsCards = memo(function StatsCards({
   });
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-[1fr_1fr_1fr_1.6fr]">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)] [&>*]:min-w-0">
       {/* Yearly Goal */}
       <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 hover:border-[var(--color-accent)]/30 hover:bg-[var(--color-accent)]/5 hover:shadow-[var(--color-accent)]/5 hover:shadow-lg">
         <p className="mb-2 flex items-center gap-1.5 text-xs tracking-wider text-[var(--color-muted)] uppercase">
@@ -674,7 +674,7 @@ export const StatsCards = memo(function StatsCards({
           </div>
         </div>
 
-        <div className="mt-3 flex items-center gap-2 text-sm text-[var(--color-muted)]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--color-muted)]">
           <svg
             className="h-3.5 w-3.5 text-[var(--color-accent)]"
             fill="none"
