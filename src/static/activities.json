@@ -24461,5 +24461,22 @@
 "elevation_gain": 0.0,
 "workout_name": "['\u80f8\u80a9\u8180\u4e09\u5934', '', '\u5206\u949f', '', '', '', '', '\u5c0f']",
 "streak": 3
+},
+{
+"run_id": 1798181625000,
+"name": "\u80cc\u540e\u675f\u4e8c\u5934",
+"distance": 0.0,
+"moving_time": "0:48:33.846000",
+"type": "training",
+"subtype": "strength_training",
+"start_date": "2026-12-25 06:53:45",
+"start_date_local": "2026-12-25 14:53:45",
+"location_country": "",
+"summary_polyline": null,
+"average_heartrate": 93.0,
+"average_speed": 0.0,
+"elevation_gain": 0.0,
+"workout_name": "['\u80cc\u540e\u675f\u4e8c\u5934', '', '\u5206\u949f', '', '', '', '', '\u5c0f']",
+"streak": 4
 }
 ]
