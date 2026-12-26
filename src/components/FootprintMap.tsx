@@ -177,6 +177,12 @@ export const FootprintMap = memo(function FootprintMap({
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const rafRef = useRef(0);
   const animGenRef = useRef(0);
+  // Segments array whose tour is already shown finished: returning from
+  // a city view restores the completed route directly, no replay.
+  const finishedForRef = useRef<CityStat[] | null>(null);
+  const overviewZoomRef = useRef<number | null>(null);
+  const selectedRef = useRef(false);
+  selectedRef.current = selectedCity !== null;
   const [mapReady, setMapReady] = useState(0);
 
   // Create the real tile map once; style follows the app theme.
@@ -199,6 +205,15 @@ export const FootprintMap = memo(function FootprintMap({
     map.addControl(new mapboxgl.FullscreenControl(), 'top-right');
     mapRef.current = map;
     map.on('load', () => setMapReady((n) => n + 1));
+    // Manually zooming back out to the overview panorama exits the city
+    // track view, so the route lines come back instead of staying gone.
+    map.on('zoomend', () => {
+      const oz = overviewZoomRef.current;
+      if (selectedRef.current && oz !== null && map.getZoom() <= oz + 0.75) {
+        setSelected(null);
+        setSelectedMerged(null);
+      }
+    });
     return () => {
       cancelAnimationFrame(rafRef.current);
       map.remove();
@@ -400,6 +415,16 @@ export const FootprintMap = memo(function FootprintMap({
       });
 
     if (selectedCity) {
+      finishedForRef.current = cities;
+      const ob = new mapboxgl.LngLatBounds();
+      merged.forEach((c) => ob.extend([c.lng, c.lat]));
+      if (!ob.isEmpty()) {
+        const cam = map.cameraForBounds(ob, {
+          padding: { top: 60, bottom: 60, left: 50, right: 130 },
+          maxZoom: 10,
+        });
+        if (cam?.zoom != null) overviewZoomRef.current = cam.zoom;
+      }
       const lines: [number, number][][] = [];
       const bounds = new mapboxgl.LngLatBounds();
       for (const a of selectedCity.activities) {
@@ -522,12 +547,14 @@ export const FootprintMap = memo(function FootprintMap({
 
     const bounds = new mapboxgl.LngLatBounds();
     merged.forEach((c) => bounds.extend([c.lng, c.lat]));
-    if (!bounds.isEmpty())
+    if (!bounds.isEmpty()) {
       map.fitBounds(bounds, {
         padding: { top: 60, bottom: 60, left: 50, right: 130 },
         maxZoom: 10,
         duration: 0,
       });
+      overviewZoomRef.current = map.getZoom();
+    }
     // For revisits the drawn line stops at the existing circle's edge;
     // the traveller ball then rolls in and fuses with it.
     for (const leg of legs) {
@@ -567,9 +594,10 @@ export const FootprintMap = memo(function FootprintMap({
         : [],
     });
 
-    if (reduced || !legs.length) {
+    if (reduced || !legs.length || finishedForRef.current === cities) {
       routeSource.setData(routeData(legs.map((l) => l.pts)));
       setCities(merged);
+      finishedForRef.current = cities;
       return cleanup;
     }
 
@@ -704,6 +732,7 @@ export const FootprintMap = memo(function FootprintMap({
         travelerSource.setData(pointData(null, 0, 0));
         pulseSource.setData(pointData(null, 0, 0));
         setCities(merged);
+        finishedForRef.current = cities;
         return;
       }
       rafRef.current = requestAnimationFrame(tick);
