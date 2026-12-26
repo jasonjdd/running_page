@@ -7,6 +7,7 @@ import { useLocale } from '../hooks/useLocale';
 import { useTheme } from '../hooks/useTheme';
 import { chinaCities } from '../static/city';
 import {
+  MAPBOX_TOKEN,
   MAP_TILE_ACCESS_TOKEN,
   MAP_TILE_STYLE_DARK,
   MAP_TILE_STYLE_LIGHT,
@@ -174,7 +175,6 @@ export const FootprintMap = memo(function FootprintMap({
         : (cities[selected] ?? null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
-  const markersRef = useRef<mapboxgl.Marker[]>([]);
   const rafRef = useRef(0);
   const [mapReady, setMapReady] = useState(0);
 
@@ -186,6 +186,7 @@ export const FootprintMap = memo(function FootprintMap({
       dark ? MAP_TILE_STYLE_DARK : MAP_TILE_STYLE_LIGHT,
       MAP_TILE_ACCESS_TOKEN
     );
+    mapboxgl.accessToken = MAPBOX_TOKEN;
     const map = new mapboxgl.Map({
       container: containerRef.current,
       style,
@@ -199,8 +200,6 @@ export const FootprintMap = memo(function FootprintMap({
     map.on('load', () => setMapReady((n) => n + 1));
     return () => {
       cancelAnimationFrame(rafRef.current);
-      markersRef.current.forEach((m) => m.remove());
-      markersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
@@ -223,7 +222,9 @@ export const FootprintMap = memo(function FootprintMap({
     map.once('style.load', () => setMapReady((n) => n + 1));
   }, [dark]);
 
-  // Draw route + markers, replaying the tour animation on segment change.
+  // Draw route + city circles as map layers (not HTML markers, so they
+  // stay glued to their coordinates at every zoom). Replays the tour
+  // animation whenever the segments change.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -232,10 +233,20 @@ export const FootprintMap = memo(function FootprintMap({
       return;
     }
     cancelAnimationFrame(rafRef.current);
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-    for (const id of ['fp-route', 'fp-route-base', 'fp-tracks']) {
+    const LAYERS = [
+      'fp-label',
+      'fp-count',
+      'fp-circles',
+      'fp-pulse',
+      'fp-route',
+      'fp-route-casing',
+      'fp-route-base',
+      'fp-tracks',
+    ];
+    for (const id of LAYERS) {
       if (map.getLayer(id)) map.removeLayer(id);
+    }
+    for (const id of ['fp-cities', 'fp-route', 'fp-route-base', 'fp-tracks']) {
       if (map.getSource(id)) map.removeSource(id);
     }
     if (!cities.length) return;
@@ -244,35 +255,110 @@ export const FootprintMap = memo(function FootprintMap({
       '(prefers-reduced-motion: reduce)'
     ).matches;
 
-    // Markers are merged per city. Animation lives only on inner
-    // elements; the Marker root keeps Mapbox's positioning transform.
-    const makeMarker = (c: CityStat, pulse: boolean) => {
-      const size = Math.round(
-        Math.min(64, Math.max(24, 18 + Math.sqrt(c.count) * 3))
-      );
-      const el = document.createElement('div');
-      el.className = 'fp-marker';
-      el.style.width = `${size}px`;
-      el.style.height = `${size}px`;
-      el.innerHTML =
-        `<span class="fp-inner${pulse ? ' fp-pop' : ''}">` +
-        (pulse ? '<span class="fp-pulse"></span>' : '') +
-        `<span class="fp-circle" style="font-size:${size >= 44 ? 15 : 12}px">${c.count}</span>` +
-        `</span>` +
-        `<span class="fp-label">${c.city.replace(/市$/, '')}<span class="fp-km"> ${c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km</span></span>`;
-      el.title = `${c.city} · ${c.count}`;
-      el.addEventListener('click', () => {
-        setSelected(null);
-        setSelectedMerged(c.city);
+    // Merged city circles: one per city, radius grows with run count.
+    const cityFeatures = merged.map((c) => ({
+      type: 'Feature' as const,
+      properties: {
+        city: c.city,
+        count: c.count,
+        radius: Math.min(32, Math.max(12, 9 + Math.sqrt(c.count) * 1.5)),
+        label: `${c.city.replace(/市$/, '')} ${c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km`,
+      },
+      geometry: { type: 'Point' as const, coordinates: [c.lng, c.lat] },
+    }));
+    map.addSource('fp-cities', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: cityFeatures },
+    });
+    const cityFilter = (visible: string[]) =>
+      [
+        'in',
+        ['get', 'city'],
+        ['literal', visible],
+      ] as unknown as mapboxgl.FilterSpecification;
+    const addCityLayers = (visibleCities: string[]) => {
+      const filter = cityFilter(visibleCities);
+      map.addLayer({
+        id: 'fp-pulse',
+        type: 'circle',
+        source: 'fp-cities',
+        filter: ['==', ['get', 'city'], ''],
+        paint: {
+          'circle-radius': 12,
+          'circle-color': 'rgba(232,89,12,0)',
+          'circle-stroke-color': '#e8590c',
+          'circle-stroke-width': 2,
+          'circle-stroke-opacity': 0,
+        },
       });
-      const marker = new mapboxgl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([c.lng, c.lat])
-        .addTo(map);
-      markersRef.current.push(marker);
+      map.addLayer({
+        id: 'fp-circles',
+        type: 'circle',
+        source: 'fp-cities',
+        filter,
+        paint: {
+          'circle-radius': ['get', 'radius'],
+          'circle-color': 'rgba(20,80,110,0.08)',
+          'circle-stroke-color': '#14506e',
+          'circle-stroke-width': 2,
+        },
+      });
+      map.addLayer({
+        id: 'fp-count',
+        type: 'symbol',
+        source: 'fp-cities',
+        filter,
+        layout: {
+          'text-field': ['to-string', ['get', 'count']],
+          'text-font': ['Open Sans Bold'],
+          'text-size': 13,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: {
+          'text-color': '#14506e',
+          'text-halo-color': 'rgba(255,255,255,0.9)',
+          'text-halo-width': 1.2,
+        },
+      });
+      map.addLayer({
+        id: 'fp-label',
+        type: 'symbol',
+        source: 'fp-cities',
+        filter,
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans CJK JP Regular'],
+          'text-size': 12,
+          'text-anchor': 'left',
+          'text-offset': [1.6, 0],
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: {
+          'text-color': dark ? '#e8e8e8' : '#1a1a1a',
+          'text-halo-color': dark
+            ? 'rgba(0,0,0,0.85)'
+            : 'rgba(255,255,255,0.9)',
+          'text-halo-width': 1.4,
+        },
+      });
     };
+    const onCityClick = (e: mapboxgl.MapMouseEvent) => {
+      const feats = map.queryRenderedFeatures(e.point, {
+        layers: ['fp-circles', 'fp-count', 'fp-label'].filter((id) =>
+          map.getLayer(id)
+        ),
+      });
+      const city = feats[0]?.properties?.city as string | undefined;
+      if (city) {
+        setSelected(null);
+        setSelectedMerged(city);
+      }
+    };
+    map.on('click', onCityClick);
 
     if (selectedCity) {
-      // All tracks of the selected segment on the real map.
       const lines: [number, number][][] = [];
       const bounds = new mapboxgl.LngLatBounds();
       for (const a of selectedCity.activities) {
@@ -306,15 +392,17 @@ export const FootprintMap = memo(function FootprintMap({
         source: 'fp-tracks',
         paint: {
           'line-color': '#f97316',
-          'line-opacity': 0.5,
-          'line-width': 1.6,
+          'line-opacity': 0.55,
+          'line-width': 1.8,
         },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
-      merged.forEach((c) => makeMarker(c, false));
+      addCityLayers(merged.map((c) => c.city));
       if (!bounds.isEmpty())
         map.fitBounds(bounds, { padding: 40, duration: reduced ? 0 : 800 });
-      return;
+      return () => {
+        map.off('click', onCityClick);
+      };
     }
 
     // Overview: arc legs between segment centres, drawn progressively.
@@ -336,31 +424,40 @@ export const FootprintMap = memo(function FootprintMap({
       }
       legs.push(pts);
     }
-    // Static faint underlay guarantees the route is visible even if the
-    // animation frame loop is throttled; bright overlay draws progressively.
+    const routeData = (coords: [number, number][][]) => ({
+      type: 'Feature' as const,
+      properties: {},
+      geometry: { type: 'MultiLineString' as const, coordinates: coords },
+    });
+    // Static underlay (casing + faint line) guarantees the route is
+    // visible even if the animation loop is throttled.
     map.addSource('fp-route-base', {
       type: 'geojson',
-      data: {
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'MultiLineString', coordinates: legs },
+      data: routeData(legs),
+    });
+    map.addLayer({
+      id: 'fp-route-casing',
+      type: 'line',
+      source: 'fp-route-base',
+      paint: {
+        'line-color': dark ? '#000000' : '#ffffff',
+        'line-opacity': 0.55,
+        'line-width': 5,
       },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
     });
     map.addLayer({
       id: 'fp-route-base',
       type: 'line',
       source: 'fp-route-base',
-      paint: { 'line-color': '#14506e', 'line-opacity': 0.35, 'line-width': 2 },
+      paint: {
+        'line-color': dark ? '#7fb3d5' : '#14506e',
+        'line-opacity': 0.45,
+        'line-width': 2.5,
+      },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     });
-    map.addSource('fp-route', {
-      type: 'geojson',
-      data: {
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'MultiLineString', coordinates: legs },
-      },
-    });
+    map.addSource('fp-route', { type: 'geojson', data: routeData(legs) });
     map.addLayer({
       id: 'fp-route',
       type: 'line',
@@ -368,22 +465,26 @@ export const FootprintMap = memo(function FootprintMap({
       paint: {
         'line-color': '#e8590c',
         'line-opacity': 0.95,
-        'line-width': 2.5,
+        'line-width': 3,
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     });
+    addCityLayers(reduced ? merged.map((c) => c.city) : []);
 
     const bounds = new mapboxgl.LngLatBounds();
     merged.forEach((c) => bounds.extend([c.lng, c.lat]));
-    map.fitBounds(bounds, {
-      padding: { top: 60, bottom: 60, left: 50, right: 130 },
-      maxZoom: 10,
-      duration: 0,
-    });
+    if (!bounds.isEmpty())
+      map.fitBounds(bounds, {
+        padding: { top: 60, bottom: 60, left: 50, right: 130 },
+        maxZoom: 10,
+        duration: 0,
+      });
 
     const source = map.getSource('fp-route') as mapboxgl.GeoJSONSource;
     const legMs = reduced ? 0 : 700;
-    const shown = new Set<string>();
+    const shown: string[] = [];
+    let pulseCity = '';
+    let pulseStart = 0;
     const start = performance.now();
     const tick = (now: number) => {
       const elapsed = now - start;
@@ -395,26 +496,51 @@ export const FootprintMap = memo(function FootprintMap({
         const n = Math.max(2, Math.ceil(leg.length * partial));
         coords.push(leg.slice(0, n));
       }
-      source.setData({
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'MultiLineString', coordinates: coords },
-      });
-      // A city circle pops with a pulse ring when the line arrives.
+      source.setData(routeData(coords));
+      // City circle appears when the line arrives, with a pulse ring.
       const arrived = Math.min(cities.length - 1, doneLegs);
+      let changed = false;
       for (let i = 0; i <= arrived; i++) {
         const city = cities[i].city;
-        if (!shown.has(city)) {
-          shown.add(city);
-          const m = centre.get(city);
-          if (m) makeMarker(m, !reduced);
+        if (!shown.includes(city)) {
+          shown.push(city);
+          changed = true;
+          pulseCity = city;
+          pulseStart = now;
         }
       }
-      if (doneLegs < legs.length) rafRef.current = requestAnimationFrame(tick);
+      if (changed && map.getLayer('fp-circles')) {
+        const filter = cityFilter([...shown]);
+        for (const id of ['fp-circles', 'fp-count', 'fp-label'])
+          map.setFilter(id, filter);
+        map.setFilter('fp-pulse', ['==', ['get', 'city'], pulseCity]);
+      }
+      if (pulseCity && map.getLayer('fp-pulse')) {
+        const t = Math.min(1, (now - pulseStart) / 900);
+        const base =
+          cityFeatures.find((f) => f.properties.city === pulseCity)?.properties
+            .radius ?? 12;
+        map.setPaintProperty(
+          'fp-pulse',
+          'circle-radius',
+          base * (0.7 + 1.5 * t)
+        );
+        map.setPaintProperty(
+          'fp-pulse',
+          'circle-stroke-opacity',
+          0.9 * (1 - t)
+        );
+        if (t >= 1) pulseCity = '';
+      }
+      if (doneLegs < legs.length || pulseCity)
+        rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [cities, merged, selectedCity, mapReady]);
+    return () => {
+      cancelAnimationFrame(rafRef.current);
+      map.off('click', onCityClick);
+    };
+  }, [cities, merged, selectedCity, mapReady, dark]);
 
   return (
     <section
@@ -469,29 +595,6 @@ export const FootprintMap = memo(function FootprintMap({
           {zh ? '次' : ' runs'} · {selectedCity.km.toFixed(0)} km
         </p>
       )}
-      <style>{`
-        .fp-marker { cursor:pointer; position:relative; }
-        .fp-inner { position:absolute; inset:0; display:block; }
-        .fp-pop { animation:fp-pop 350ms ease-out; }
-        @keyframes fp-pop { from { transform:scale(.4); opacity:0; }
-          to { transform:scale(1); opacity:1; } }
-        .fp-circle { position:absolute; inset:0; border-radius:50%;
-          background:rgba(20,80,110,.08); border:2px solid #14506e; color:#14506e;
-          display:flex; align-items:center; justify-content:center;
-          font-weight:700; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
-        .fp-label { position:absolute; left:calc(100% + 4px); top:50%;
-          transform:translateY(-50%);
-          background:rgba(255,255,255,.92); color:#1a1a1a; border:1px solid rgba(0,0,0,.12);
-          border-radius:9px; padding:1px 8px; font-size:12px; white-space:nowrap; }
-        .fp-km { color:#666; }
-        .fp-pulse { position:absolute; inset:0; border-radius:50%;
-          border:2px solid #e8590c; pointer-events:none;
-          animation:fp-pulse 900ms ease-out forwards; }
-        @keyframes fp-pulse { from { transform:scale(.7); opacity:.9; }
-          to { transform:scale(2.2); opacity:0; } }
-        @media (prefers-reduced-motion: reduce) {
-          .fp-pulse { display:none; } .fp-pop { animation:none; } }
-      `}</style>
       <div
         ref={containerRef}
         className="w-full overflow-hidden rounded-lg"
