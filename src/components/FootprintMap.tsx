@@ -13,14 +13,15 @@ const BOUNDS = { minLng: 73, maxLng: 136, minLat: 15, maxLat: 54 };
 const W = 720;
 const H = 520;
 
-function project(lng: number, lat: number): [number, number] {
+type Bounds = typeof BOUNDS;
+function projectIn(b: Bounds, lng: number, lat: number): [number, number] {
   return [
-    ((lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * W,
-    H - ((lat - BOUNDS.minLat) / (BOUNDS.maxLat - BOUNDS.minLat)) * H,
+    ((lng - b.minLng) / (b.maxLng - b.minLng)) * W,
+    H - ((lat - b.minLat) / (b.maxLat - b.minLat)) * H,
   ];
 }
 
-function featureToPath(f: GeoFeature): string {
+function featureToPath(f: GeoFeature, b: Bounds = BOUNDS): string {
   const polys =
     f.geometry.type === 'Polygon'
       ? [f.geometry.coordinates as unknown as number[][][]]
@@ -31,7 +32,7 @@ function featureToPath(f: GeoFeature): string {
         (ring) =>
           ring
             .map(([lng, lat], i) => {
-              const [x, y] = project(lng, lat);
+              const [x, y] = projectIn(b, lng, lat);
               return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
             })
             .join(' ') + ' Z'
@@ -155,6 +156,27 @@ export const FootprintMap = memo(function FootprintMap({
   }, [runs, year]);
 
   const selectedCity = cities.find((c) => c.city === selected) ?? null;
+  const fit: Bounds = useMemo(() => {
+    if (!cities.length) return BOUNDS;
+    let minLng = Infinity,
+      maxLng = -Infinity,
+      minLat = Infinity,
+      maxLat = -Infinity;
+    for (const c of cities) {
+      minLng = Math.min(minLng, c.lng);
+      maxLng = Math.max(maxLng, c.lng);
+      minLat = Math.min(minLat, c.lat);
+      maxLat = Math.max(maxLat, c.lat);
+    }
+    const padLng = Math.max(2, (maxLng - minLng) * 0.18);
+    const padLat = Math.max(1.5, (maxLat - minLat) * 0.18);
+    return {
+      minLng: minLng - padLng,
+      maxLng: maxLng + padLng,
+      minLat: minLat - padLat,
+      maxLat: maxLat + padLat,
+    };
+  }, [cities]);
 
   const trackPaths = useMemo(() => {
     if (!selectedCity) return [];
@@ -184,6 +206,10 @@ export const FootprintMap = memo(function FootprintMap({
     const oy = (360 - latR * scale) / 2;
     return all.map((coords) =>
       coords
+        .filter(
+          (_, i) =>
+            i % Math.ceil(coords.length / 300) === 0 || i === coords.length - 1
+        )
         .map(([lat, lng], i) => {
           const x = (lng - minLng + pad) * scale + ox;
           const y = 360 - ((lat - minLat + pad) * scale + oy);
@@ -293,15 +319,15 @@ export const FootprintMap = memo(function FootprintMap({
           {features.map((f) => (
             <path
               key={f.properties.name}
-              d={featureToPath(f)}
+              d={featureToPath(f, fit)}
               fill="var(--color-bg)"
               stroke="var(--color-border)"
               strokeWidth="0.6"
             />
           ))}
           {cities.slice(1).map((c, i) => {
-            const [x1, y1] = project(cities[i].lng, cities[i].lat);
-            const [x2, y2] = project(c.lng, c.lat);
+            const [x1, y1] = projectIn(fit, cities[i].lng, cities[i].lat);
+            const [x2, y2] = projectIn(fit, c.lng, c.lat);
             const mx = (x1 + x2) / 2;
             const my = (y1 + y2) / 2 - Math.hypot(x2 - x1, y2 - y1) * 0.18;
             const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
@@ -320,7 +346,7 @@ export const FootprintMap = memo(function FootprintMap({
             );
           })}
           {cities.map((c, i) => {
-            const [x, y] = project(c.lng, c.lat);
+            const [x, y] = projectIn(fit, c.lng, c.lat);
             return (
               <g
                 key={`${c.city}-${year}`}
