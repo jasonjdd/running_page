@@ -3,3 +3,5 @@ src/static/world.zh.json
 src/assets/china-provinces.json
 src/themes/classic/static/world.zh.json
 pnpm-lock.yaml
+synced_activity.json
+imported.json

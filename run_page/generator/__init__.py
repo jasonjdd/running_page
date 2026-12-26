@@ -152,7 +152,7 @@ class Generator:
                 continue
             seen_dates.add(activity.start_date_local)
             # Determine running streak.
-            date = datetime.datetime.strptime(  # noqa: DTZ007
+            date = datetime.datetime.strptime(
                 activity.start_date_local, "%Y-%m-%d %H:%M:%S"  # type: ignore
             ).date()
             if last_date is None:

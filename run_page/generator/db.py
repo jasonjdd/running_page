@@ -79,9 +79,7 @@ def generated_activity_name(location_country, sport_type):
         .replace(":", ",")
         .replace("：", ",")
     )
-    parts = [
-        part.strip() for part in location.split(",") if part.strip()
-    ]
+    parts = [part.strip() for part in location.split(",") if part.strip()]
     place = next(
         (
             part
@@ -227,9 +225,8 @@ def update_or_create_activity(session, run_activity):
             activity.summary_polyline = (
                 run_activity.map and run_activity.map.summary_polyline or ""
             )
-            location_country = (
-                activity.location_country
-                or getattr(run_activity, "location_country", "")
+            location_country = activity.location_country or getattr(
+                run_activity, "location_country", ""
             )
             activity.name = (
                 run_activity.name

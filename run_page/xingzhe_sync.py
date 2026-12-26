@@ -111,7 +111,7 @@ class Xingzhe:
 
     def get_old_tracks(self):
         results = []
-        now_date = datetime.now()  # noqa: DTZ005
+        now_date = datetime.now()
         for year in range(now_date.year - startYear):
             for m in range(12):
                 activities = self.get_activities_by_month(

@@ -64,8 +64,8 @@ if __name__ == "__main__":
     # trip name
     track.name = "2020-10 Tibet Road Trip"
     # start/end time Year-Month-Day-Hour-Minute
-    track.start_time = datetime(2020, 9, 29, 10, 0)  # noqa: DTZ001
-    track.end_time = datetime(2020, 10, 10, 18, 0)  # noqa: DTZ001
+    track.start_time = datetime(2020, 9, 29, 10, 0)
+    track.end_time = datetime(2020, 10, 10, 18, 0)
     # total distance
     distance = 4000  # KM
     # total days
