@@ -49,21 +49,24 @@ export function cityForActivity(a: Activity): string | null {
   const loc = a.location_country;
   if (!loc || loc === 'None') return null;
   for (const m of MUNICIPALITIES) if (loc.includes(m)) return m;
-  // Addresses like "广州:广东省" name the city without 市 and the province
-  // with 省. Match city names with or without 市, never provinces, and
-  // prefer the match that appears first in the address.
+  if (loc.includes('浦东新区')) return '上海市';
+  // Prefer full names ending in 市, earliest in the address. Bare city
+  // names only count in the "广州:广东省" colon format, so road names
+  // like 白云山南路 never match 山南市. Provinces never match.
   let best: string | null = null;
   let bestIdx = Infinity;
   for (const name of cityNames) {
-    if (name.endsWith('省')) continue;
-    const bare = name.replace(/市$/, '');
-    const idx = loc.indexOf(bare);
+    if (!name.endsWith('市')) continue;
+    const idx = loc.indexOf(name);
     if (idx >= 0 && idx < bestIdx) {
       best = name;
       bestIdx = idx;
     }
   }
-  return best;
+  if (best) return best;
+  const head = loc.split(':')[0].trim();
+  const bare = cityNames.find((name) => name === `${head}市`);
+  return bare ?? null;
 }
 
 interface CityStat {
@@ -133,9 +136,21 @@ export const FootprintMap = memo(function FootprintMap({
       .sort((a, b) => a.start_date_local.localeCompare(b.start_date_local));
     type Seg = CityStat & { latSum: number; lngSum: number; n: number };
     const segs: Seg[] = [];
-    for (const a of sorted) {
-      const city = cityForActivity(a);
-      if (!city) continue;
+    for (let idx = 0; idx < sorted.length; idx++) {
+      const a = sorted[idx];
+      let city = cityForActivity(a);
+      if (!city) {
+        // Blank address: inherit when neighbours agree on one city
+        // (covers treadmill runs and missing-address GPS runs at home).
+        const prev = segs[segs.length - 1]?.city;
+        let next: string | null = null;
+        for (let j = idx + 1; j < sorted.length; j++) {
+          next = cityForActivity(sorted[j]);
+          if (next) break;
+        }
+        if (prev && prev === next) city = prev;
+        else continue;
+      }
       const date = a.start_date_local.slice(0, 10);
       let s = segs[segs.length - 1];
       if (!s || s.city !== city) {
