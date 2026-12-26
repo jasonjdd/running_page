@@ -85,7 +85,7 @@ export const FootprintMap = memo(function FootprintMap({
   const { locale } = useLocale();
   const zh = locale === 'zh';
   const [features, setFeatures] = useState<GeoFeature[]>([]);
-  const [year, setYear] = useState<string>('all');
+  const [year, setYear] = useState<string>(String(new Date().getFullYear()));
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
@@ -190,14 +190,19 @@ export const FootprintMap = memo(function FootprintMap({
         /* skip */
       }
     }
-    const flat = all.flat();
-    if (!flat.length) return [];
-    const lats = flat.map((c) => c[0]);
-    const lngs = flat.map((c) => c[1]);
-    const minLat = Math.min(...lats),
-      maxLat = Math.max(...lats);
-    const minLng = Math.min(...lngs),
-      maxLng = Math.max(...lngs);
+    let minLat = Infinity,
+      maxLat = -Infinity,
+      minLng = Infinity,
+      maxLng = -Infinity;
+    for (const coords of all) {
+      for (const [lat, lng] of coords) {
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+        if (lng < minLng) minLng = lng;
+        if (lng > maxLng) maxLng = lng;
+      }
+    }
+    if (!Number.isFinite(minLat)) return [];
     const pad = 0.02;
     const latR = maxLat - minLat + pad * 2 || 0.01;
     const lngR = maxLng - minLng + pad * 2 || 0.01;
