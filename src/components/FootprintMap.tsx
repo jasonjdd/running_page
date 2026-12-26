@@ -434,9 +434,12 @@ export const FootprintMap = memo(function FootprintMap({
           const step = Math.max(1, Math.ceil(coords.length / 300));
           const line: [number, number][] = [];
           coords.forEach(([lat, lng], i) => {
+            // Bounds from every decoded point, so the fitted centre is
+            // the real centre of the track extent, not the city circle's
+            // weighted centroid (which sits where runs are densest).
+            bounds.extend([lng, lat]);
             if (i % step === 0 || i === coords.length - 1) {
               line.push([lng, lat]);
-              bounds.extend([lng, lat]);
             }
           });
           if (line.length > 1) lines.push(line);
@@ -465,8 +468,27 @@ export const FootprintMap = memo(function FootprintMap({
       });
       addCityLayers();
       setCities(merged);
-      if (!bounds.isEmpty())
-        map.fitBounds(bounds, { padding: 40, duration: reduced ? 0 : 800 });
+      if (!bounds.isEmpty()) {
+        // Centre explicitly on the track bounds centre. fitBounds alone
+        // can leave the view feeling centred on the city circle when
+        // tracks are dense around it and sparse at the edges.
+        map.resize();
+        const padding = { top: 48, bottom: 48, left: 48, right: 64 };
+        const cam = map.cameraForBounds(bounds, { padding, maxZoom: 14 });
+        if (cam?.zoom != null) {
+          map.easeTo({
+            center: bounds.getCenter(),
+            zoom: cam.zoom,
+            // Overview fitBounds leaves asymmetric map padding behind
+            // (right: 130 for labels); without clearing it the track
+            // centre renders offset from the visible centre.
+            padding: { top: 0, bottom: 0, left: 0, right: 0 },
+            duration: reduced ? 0 : 800,
+          });
+        } else {
+          map.fitBounds(bounds, { padding, duration: reduced ? 0 : 800 });
+        }
+      }
       return cleanup;
     }
 
