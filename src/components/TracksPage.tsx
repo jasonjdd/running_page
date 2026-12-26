@@ -77,7 +77,7 @@ const TrackThumb = memo(function TrackThumb({
       type="button"
       aria-pressed={selected}
       aria-label={`${activity.start_date_local.slice(0, 16)} · ${activity.name} · ${(activity.distance / 1000).toFixed(1)} km`}
-      className={`track-thumb group relative cursor-pointer rounded transition-all ${selected ? 'ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]' : ''}`}
+      className={`track-thumb group relative z-0 cursor-pointer rounded transition-all duration-200 hover:z-10 hover:scale-[1.3] focus-visible:z-10 focus-visible:scale-[1.3] ${selected ? 'ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]' : ''}`}
       onClick={() => onClick(activity)}
       title={`${activity.name} — ${(activity.distance / 1000).toFixed(1)} km`}
     >
@@ -91,11 +91,27 @@ const TrackThumb = memo(function TrackThumb({
           points={points}
           fill="none"
           stroke={color}
+          strokeOpacity="0.25"
+          strokeWidth={selected ? '5' : '4'}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <polyline
+          points={points}
+          fill="none"
+          stroke={color}
           strokeWidth={selected ? '2' : '1.5'}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
       </svg>
+      <span className="pointer-events-none absolute -top-9 left-1/2 z-20 hidden -translate-x-1/2 rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 py-1 text-[11px] whitespace-nowrap text-[var(--color-text)] shadow-lg group-hover:block group-focus-visible:block">
+        {activity.start_date_local.slice(5, 10)} ·{' '}
+        {(activity.distance / 1000).toFixed(1)} km
+        {parseMovingTime(activity.moving_time) > 0
+          ? ` · ${formatPace(activity.distance / parseMovingTime(activity.moving_time))}/km`
+          : ''}
+      </span>
     </button>
   );
 });
@@ -103,7 +119,11 @@ const TrackThumb = memo(function TrackThumb({
 function getColor(a: Activity): string {
   if (a.type === 'Run') {
     const km = a.distance / 1000;
-    return km >= 20 ? '#ef4444' : '#f97316';
+    if (km >= 20) return '#d946ef';
+    if (km >= 15) return '#ef4444';
+    if (km >= 10) return '#f97316';
+    if (km >= 5) return '#fb923c';
+    return '#fbbf24';
   }
   return '#4dd2ff';
 }
