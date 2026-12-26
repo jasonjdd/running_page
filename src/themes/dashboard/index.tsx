@@ -27,6 +27,7 @@ import { ProfileCard } from '@/components/ProfileCard';
 import { WeeklyMonthlyStats } from '@/components/WeeklyMonthlyStats';
 import { PersonalBest } from '@/components/PersonalBest';
 import { ChinaMap } from '@/components/ChinaMap';
+import { FootprintMap } from '@/components/FootprintMap';
 
 const TracksPage = lazy(() =>
   import('@/components/TracksPage').then((module) => ({
@@ -63,6 +64,7 @@ function Dashboard() {
   );
   const [selectedProvince, setSelectedProvince] = useState<string | null>(null);
   const [page, setPage] = useState<Page>(pageFromPath);
+  const [mapTab, setMapTab] = useState<'heatmap' | 'footprint'>('heatmap');
 
   useEffect(() => {
     const onPopState = () => setPage(pageFromPath());
@@ -190,12 +192,46 @@ function Dashboard() {
                   filter={filter}
                   onSelectActivity={selectActivity}
                 />
-                <ContributionHeatmap
-                  activities={activities}
-                  year={heatmapYear}
-                  filter={filter}
-                  onSelectActivity={selectActivity}
-                />
+                <div>
+                  <div
+                    role="group"
+                    aria-label={
+                      locale === 'zh'
+                        ? '热力图与足迹切换'
+                        : 'Heatmap or footprint'
+                    }
+                    className="mb-3 flex w-fit gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1"
+                  >
+                    {(
+                      [
+                        ['heatmap', locale === 'zh' ? '活动热力图' : 'Heatmap'],
+                        [
+                          'footprint',
+                          locale === 'zh' ? '足迹地图' : 'Footprint',
+                        ],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        aria-pressed={mapTab === value}
+                        onClick={() => setMapTab(value)}
+                        className={`rounded-lg px-4 py-1.5 text-sm ${mapTab === value ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]' : 'text-[var(--color-muted)] hover:text-[var(--color-text)]'}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {mapTab === 'heatmap' ? (
+                    <ContributionHeatmap
+                      activities={activities}
+                      year={heatmapYear}
+                      filter={filter}
+                      onSelectActivity={selectActivity}
+                    />
+                  ) : (
+                    <FootprintMap activities={activities} />
+                  )}
+                </div>
                 <ActivityLog
                   activities={filtered}
                   years={years}
