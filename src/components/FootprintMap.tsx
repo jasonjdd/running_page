@@ -49,8 +49,21 @@ export function cityForActivity(a: Activity): string | null {
   const loc = a.location_country;
   if (!loc || loc === 'None') return null;
   for (const m of MUNICIPALITIES) if (loc.includes(m)) return m;
-  const match = cityNames.find((name) => loc.includes(name));
-  return match ?? null;
+  // Addresses like "广州:广东省" name the city without 市 and the province
+  // with 省. Match city names with or without 市, never provinces, and
+  // prefer the match that appears first in the address.
+  let best: string | null = null;
+  let bestIdx = Infinity;
+  for (const name of cityNames) {
+    if (name.endsWith('省')) continue;
+    const bare = name.replace(/市$/, '');
+    const idx = loc.indexOf(bare);
+    if (idx >= 0 && idx < bestIdx) {
+      best = name;
+      bestIdx = idx;
+    }
+  }
+  return best;
 }
 
 interface CityStat {
