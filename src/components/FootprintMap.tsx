@@ -86,7 +86,7 @@ export const FootprintMap = memo(function FootprintMap({
   const zh = locale === 'zh';
   const [features, setFeatures] = useState<GeoFeature[]>([]);
   const [year, setYear] = useState<string>(String(new Date().getFullYear()));
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
 
   useEffect(() => {
     import('../assets/china-provinces.json').then((mod) => {
@@ -111,17 +111,21 @@ export const FootprintMap = memo(function FootprintMap({
   );
 
   const cities = useMemo<CityStat[]>(() => {
-    const map = new Map<
-      string,
-      CityStat & { latSum: number; lngSum: number; n: number }
-    >();
-    for (const a of runs) {
-      if (year !== 'all' && !a.start_date_local.startsWith(year)) continue;
+    // Segment by city changes only: consecutive runs in the same city are
+    // one stay, however long the gap; returning after another city starts
+    // a new segment.
+    const sorted = runs
+      .filter((a) => year === 'all' || a.start_date_local.startsWith(year))
+      .slice()
+      .sort((a, b) => a.start_date_local.localeCompare(b.start_date_local));
+    type Seg = CityStat & { latSum: number; lngSum: number; n: number };
+    const segs: Seg[] = [];
+    for (const a of sorted) {
       const city = cityForActivity(a);
       if (!city) continue;
       const date = a.start_date_local.slice(0, 10);
-      let s = map.get(city);
-      if (!s) {
+      let s = segs[segs.length - 1];
+      if (!s || s.city !== city) {
         s = {
           city,
           count: 0,
@@ -135,12 +139,11 @@ export const FootprintMap = memo(function FootprintMap({
           n: 0,
           activities: [],
         };
-        map.set(city, s);
+        segs.push(s);
       }
       s.count += 1;
       s.km += a.distance / 1000;
-      if (date < s.first) s.first = date;
-      if (date > s.last) s.last = date;
+      s.last = date;
       s.activities.push(a);
       const c = centroid(a);
       if (c) {
@@ -149,13 +152,12 @@ export const FootprintMap = memo(function FootprintMap({
         s.n += 1;
       }
     }
-    return [...map.values()]
+    return segs
       .filter((s) => s.n > 0)
-      .map((s) => ({ ...s, lat: s.latSum / s.n, lng: s.lngSum / s.n }))
-      .sort((a, b) => a.first.localeCompare(b.first));
+      .map((s) => ({ ...s, lat: s.latSum / s.n, lng: s.lngSum / s.n }));
   }, [runs, year]);
 
-  const selectedCity = cities.find((c) => c.city === selected) ?? null;
+  const selectedCity = selected === null ? null : (cities[selected] ?? null);
   const fit: Bounds = useMemo(() => {
     if (!cities.length) return BOUNDS;
     let minLng = Infinity,
@@ -338,7 +340,7 @@ export const FootprintMap = memo(function FootprintMap({
             const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
             return (
               <path
-                key={`leg-${c.city}-${year}`}
+                key={`leg-${c.city}-${c.first}-${year}`}
                 d={d}
                 fill="none"
                 stroke="#14506e"
@@ -354,10 +356,10 @@ export const FootprintMap = memo(function FootprintMap({
             const [x, y] = projectIn(fit, c.lng, c.lat);
             return (
               <g
-                key={`${c.city}-${year}`}
+                key={`${c.city}-${c.first}-${year}`}
                 className="fp-stop cursor-pointer"
                 style={{ animationDelay: `${i * 700}ms` }}
-                onClick={() => setSelected(c.city)}
+                onClick={() => setSelected(i)}
               >
                 <circle
                   cx={x}
@@ -416,10 +418,10 @@ export const FootprintMap = memo(function FootprintMap({
         </button>
         {cities.map((c, i) => (
           <button
-            key={c.city}
-            aria-pressed={selected === c.city}
-            onClick={() => setSelected(selected === c.city ? null : c.city)}
-            className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-[var(--color-bg)] ${selected === c.city ? 'bg-[var(--color-bg)] font-medium' : ''}`}
+            key={`${c.city}-${c.first}`}
+            aria-pressed={selected === i}
+            onClick={() => setSelected(selected === i ? null : i)}
+            className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-[var(--color-bg)] ${selected === i ? 'bg-[var(--color-bg)] font-medium' : ''}`}
           >
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#14506e] text-[10px] font-semibold text-white">
               {i + 1}
