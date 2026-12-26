@@ -187,6 +187,98 @@ function SummaryCard({
   );
 }
 
+function Insights({ activities, zh }: { activities: Activity[]; zh: boolean }) {
+  const runs = activities.filter((a) => a.type === 'Run');
+  if (!runs.length) return null;
+  const latest = runs.reduce(
+    (max, a) => (a.start_date_local > max ? a.start_date_local : max),
+    ''
+  );
+  const latestDate = new Date(`${latest.slice(0, 10)}T00:00:00Z`);
+  const inWindow = (a: Activity, fromDays: number, toDays: number) => {
+    const d = new Date(`${a.start_date_local.slice(0, 10)}T00:00:00Z`);
+    const diff = (latestDate.getTime() - d.getTime()) / 86400000;
+    return diff >= fromDays && diff < toDays;
+  };
+  const cur = summarize(runs.filter((a) => inWindow(a, 0, 30)));
+  const prev = summarize(runs.filter((a) => inWindow(a, 30, 60)));
+  const pct = (a: number, b: number) =>
+    b > 0 ? `${a >= b ? '+' : ''}${(((a - b) / b) * 100).toFixed(0)}%` : '—';
+  const paceDelta =
+    cur.speed > 0 && prev.speed > 0
+      ? Math.round(1000 / cur.speed - 1000 / prev.speed)
+      : null;
+  const hrDelta =
+    cur.heartRate && prev.heartRate
+      ? Math.round(cur.heartRate - prev.heartRate)
+      : null;
+  const monthKey = latest.slice(0, 7);
+  const monthRuns = runs.filter((a) => a.start_date_local.startsWith(monthKey));
+  const monthKm = monthRuns.reduce((sum, a) => sum + a.distance, 0) / 1000;
+  const longest90 = Math.max(
+    0,
+    ...runs.filter((a) => inWindow(a, 0, 90)).map((a) => a.distance)
+  );
+  const items: [string, string, string][] = [
+    [
+      zh ? '近30天跑量' : 'Last 30 days',
+      `${number(cur.distance / 1000)} km · ${cur.count}${zh ? '次' : ' runs'}`,
+      `${zh ? '较前30天' : 'vs prior 30d'} ${pct(cur.distance, prev.distance)}`,
+    ],
+    [
+      zh ? '平均配速' : 'Average pace',
+      cur.speed > 0 ? `${formatPace(cur.speed)} /km` : '—',
+      paceDelta === null
+        ? '—'
+        : paceDelta <= 0
+          ? zh
+            ? `快 ${-paceDelta} 秒/km`
+            : `${-paceDelta}s/km faster`
+          : zh
+            ? `慢 ${paceDelta} 秒/km`
+            : `${paceDelta}s/km slower`,
+    ],
+    [
+      zh ? '平均心率' : 'Average HR',
+      cur.heartRate ? `${Math.round(cur.heartRate)} bpm` : '—',
+      hrDelta === null
+        ? '—'
+        : `${hrDelta >= 0 ? '+' : ''}${hrDelta} bpm ${zh ? '较前30天' : 'vs prior'}`,
+    ],
+    [
+      zh ? '本月跑量' : 'This month',
+      `${number(monthKm)} km · ${monthRuns.length}${zh ? '次' : ' runs'}`,
+      `${zh ? '近90天最长' : 'Longest 90d'} ${number(longest90 / 1000)} km`,
+    ],
+  ];
+  return (
+    <section
+      className={`${panel} mb-6`}
+      aria-label={zh ? '跑步洞察' : 'Running insights'}
+    >
+      <h2 className="mb-4 text-lg font-semibold">
+        {zh ? '跑步洞察' : 'Running insights'}
+        <span className="ml-2 text-xs font-normal text-[var(--color-muted)]">
+          {zh
+            ? `截至 ${latest.slice(0, 10)} · 仅跑步`
+            : `as of ${latest.slice(0, 10)} · runs only`}
+        </span>
+      </h2>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 lg:grid-cols-4">
+        {items.map(([name, value, note]) => (
+          <div key={name}>
+            <dt className="text-xs text-[var(--color-muted)]">{name}</dt>
+            <dd className="mt-1 text-base font-semibold tabular-nums">
+              {value}
+            </dd>
+            <dd className="mt-0.5 text-xs text-[var(--color-muted)]">{note}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function SummaryPage({
   activities,
   onSelectActivity,
@@ -280,6 +372,7 @@ export function SummaryPage({
           </label>
         </div>
       </div>
+      <Insights activities={activities} zh={zh} />
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div
           role="group"
