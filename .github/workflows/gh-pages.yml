@@ -2,6 +2,10 @@ name: Publish GitHub Pages
 
 # Controls when the action will run.
 on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [master]
   workflow_dispatch:
     inputs:
       save_data_in_github_cache:
@@ -32,6 +36,7 @@ concurrency:
 jobs:
   # This workflow contains a single job called "build"
   build_and_deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
