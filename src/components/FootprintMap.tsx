@@ -155,7 +155,6 @@ export const FootprintMap = memo(function FootprintMap({
   }, [runs, year]);
 
   const selectedCity = cities.find((c) => c.city === selected) ?? null;
-  const maxKm = Math.max(1, ...cities.map((c) => c.km));
 
   const trackPaths = useMemo(() => {
     if (!selectedCity) return [];
@@ -228,6 +227,15 @@ export const FootprintMap = memo(function FootprintMap({
         </label>
       </div>
 
+      <style>{`
+        .fp-leg { stroke-dasharray: 1; stroke-dashoffset: 1; animation: fp-draw 700ms ease forwards; }
+        .fp-stop { opacity: 0; animation: fp-pop 300ms ease forwards; }
+        @keyframes fp-draw { to { stroke-dashoffset: 0; } }
+        @keyframes fp-pop { from { opacity: 0; } to { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) {
+          .fp-leg, .fp-stop { animation: none; stroke-dashoffset: 0; opacity: 1; }
+        }
+      `}</style>
       {selectedCity ? (
         <div>
           <div className="mb-2 flex items-center justify-between">
@@ -294,76 +302,104 @@ export const FootprintMap = memo(function FootprintMap({
           {cities.slice(1).map((c, i) => {
             const [x1, y1] = project(cities[i].lng, cities[i].lat);
             const [x2, y2] = project(c.lng, c.lat);
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2 - Math.hypot(x2 - x1, y2 - y1) * 0.18;
+            const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
             return (
-              <line
-                key={`line-${c.city}`}
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
-                stroke="var(--color-accent)"
-                strokeOpacity="0.55"
-                strokeWidth="1.4"
-                strokeDasharray="5 4"
-                markerEnd="url(#fp-arrow)"
+              <path
+                key={`leg-${c.city}-${year}`}
+                d={d}
+                fill="none"
+                stroke="#14506e"
+                strokeOpacity="0.8"
+                strokeWidth="1.6"
+                pathLength={1}
+                className="fp-leg"
+                style={{ animationDelay: `${i * 700}ms` }}
               />
             );
           })}
-          {cities.map((c) => {
+          {cities.map((c, i) => {
             const [x, y] = project(c.lng, c.lat);
-            const r = 4 + 9 * Math.sqrt(c.km / maxKm);
             return (
               <g
-                key={c.city}
-                className="cursor-pointer"
+                key={`${c.city}-${year}`}
+                className="fp-stop cursor-pointer"
+                style={{ animationDelay: `${i * 700}ms` }}
                 onClick={() => setSelected(c.city)}
               >
                 <circle
                   cx={x}
                   cy={y}
-                  r={r}
-                  fill="#f97316"
-                  fillOpacity="0.75"
+                  r={11}
+                  fill="#14506e"
                   stroke="#fff"
-                  strokeWidth="1.2"
+                  strokeWidth="1.5"
                 />
                 <text
-                  x={x + r + 3}
+                  x={x}
                   y={y + 4}
-                  fontSize="13"
-                  fill="var(--color-text)"
+                  textAnchor="middle"
+                  fontSize="11"
+                  fontWeight="600"
+                  fill="#fff"
                 >
-                  {c.city.replace(/市$/, '')} {c.km.toFixed(0)}km
+                  {i + 1}
                 </text>
+                <g>
+                  <rect
+                    x={x + 14}
+                    y={y - 11}
+                    rx={9}
+                    height={20}
+                    width={c.city.length * 13 + 58}
+                    fill="var(--color-card)"
+                    stroke="var(--color-border)"
+                  />
+                  <text
+                    x={x + 22}
+                    y={y + 3}
+                    fontSize="12"
+                    fill="var(--color-text)"
+                  >
+                    {c.city.replace(/市$/, '')}
+                    <tspan fill="var(--color-muted)">
+                      {' '}
+                      {c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km
+                    </tspan>
+                  </text>
+                </g>
               </g>
             );
           })}
         </svg>
       )}
 
-      <ol className="mt-4 space-y-1 text-sm">
+      <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
+        <button
+          aria-pressed={selected === null}
+          onClick={() => setSelected(null)}
+          className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium ${selected === null ? 'bg-[#14506e] text-white' : 'border border-[var(--color-border)]'}`}
+        >
+          {zh ? '全部' : 'All'} ({cities.length})
+        </button>
         {cities.map((c, i) => (
-          <li key={c.city}>
-            <button
-              className={`flex w-full flex-wrap items-center gap-x-3 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--color-bg)] ${selected === c.city ? 'bg-[var(--color-bg)]' : ''}`}
-              onClick={() => setSelected(selected === c.city ? null : c.city)}
-            >
-              <span className="w-6 text-[var(--color-muted)]">{i + 1}</span>
-              <span className="font-medium">{c.city}</span>
-              <span className="text-[var(--color-muted)]">
-                {zh ? '首次' : 'first'} {c.first}
-              </span>
-              <span>
-                {c.count}
-                {zh ? '次' : ' runs'} · {c.km.toFixed(1)} km
-              </span>
-              <span className="text-[var(--color-muted)]">
-                {zh ? '最近' : 'last'} {c.last}
-              </span>
-            </button>
-          </li>
+          <button
+            key={c.city}
+            aria-pressed={selected === c.city}
+            onClick={() => setSelected(selected === c.city ? null : c.city)}
+            className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-[var(--color-bg)] ${selected === c.city ? 'bg-[var(--color-bg)] font-medium' : ''}`}
+          >
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#14506e] text-[10px] font-semibold text-white">
+              {i + 1}
+            </span>
+            {c.city.replace(/市$/, '')}
+            <span className="text-[var(--color-muted)]">
+              {c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km
+            </span>
+          </button>
         ))}
-      </ol>
+      </div>
     </section>
   );
 });
