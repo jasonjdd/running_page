@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as polyline from '@mapbox/polyline';
 import type { Activity } from '../types';
 import { useLocale } from '../hooks/useLocale';
@@ -103,6 +103,27 @@ export const FootprintMap = memo(function FootprintMap({
   const [features, setFeatures] = useState<GeoFeature[]>([]);
   const [year, setYear] = useState<string>(String(new Date().getFullYear()));
   const [selected, setSelected] = useState<number | null>(null);
+  const [view, setView] = useState({ x: 0, y: 0, w: W, h: H });
+  const sectionRef = useRef<HTMLElement>(null);
+  const dragRef = useRef<{ px: number; py: number; view: typeof view } | null>(
+    null
+  );
+  const zoomBy = (
+    factor: number,
+    cx = view.x + view.w / 2,
+    cy = view.y + view.h / 2
+  ) => {
+    setView((v) => {
+      const w = Math.min(W, Math.max(60, v.w * factor));
+      const h = (w / W) * H;
+      return {
+        w,
+        h,
+        x: Math.min(W - w, Math.max(0, cx - ((cx - v.x) / v.w) * w)),
+        y: Math.min(H - h, Math.max(0, cy - ((cy - v.y) / v.h) * h)),
+      };
+    });
+  };
 
   useEffect(() => {
     import('../assets/china-provinces.json').then((mod) => {
@@ -256,6 +277,7 @@ export const FootprintMap = memo(function FootprintMap({
 
   return (
     <section
+      ref={sectionRef}
       aria-label={zh ? '足迹地图' : 'Footprint map'}
       className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5"
     >
@@ -332,108 +354,165 @@ export const FootprintMap = memo(function FootprintMap({
           </svg>
         </div>
       ) : (
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="w-full"
-          role="img"
-          aria-label={zh ? '城市足迹连线图' : 'City footprint map'}
-        >
-          <defs>
-            <marker
-              id="fp-arrow"
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="5"
-              markerHeight="5"
-              orient="auto-start-reverse"
-            >
-              <path d="M0,0 L10,5 L0,10 z" fill="var(--color-accent)" />
-            </marker>
-          </defs>
-          {features.map((f) => (
-            <path
-              key={f.properties.name}
-              d={featureToPath(f, fit)}
-              fill="var(--color-bg)"
-              stroke="var(--color-border)"
-              strokeWidth="0.6"
-            />
-          ))}
-          {cities.slice(1).map((c, i) => {
-            const [x1, y1] = projectIn(fit, cities[i].lng, cities[i].lat);
-            const [x2, y2] = projectIn(fit, c.lng, c.lat);
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2 - Math.hypot(x2 - x1, y2 - y1) * 0.18;
-            const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
-            return (
-              <path
-                key={`leg-${c.city}-${c.first}-${year}`}
-                d={d}
-                fill="none"
-                stroke="#14506e"
-                strokeOpacity="0.8"
-                strokeWidth="1.6"
-                pathLength={1}
-                className="fp-leg"
-                style={{ animationDelay: `${i * 700}ms` }}
-              />
-            );
-          })}
-          {cities.map((c, i) => {
-            const [x, y] = projectIn(fit, c.lng, c.lat);
-            return (
-              <g
-                key={`${c.city}-${c.first}-${year}`}
-                className="fp-stop cursor-pointer"
-                style={{ animationDelay: `${i * 700}ms` }}
-                onClick={() => setSelected(i)}
+        <div className="relative">
+          <div className="absolute top-2 right-2 z-10 flex gap-1">
+            {[
+              { label: '+', fn: () => zoomBy(0.7) },
+              { label: '−', fn: () => zoomBy(1.4) },
+              {
+                label: zh ? '复位' : 'Reset',
+                fn: () => setView({ x: 0, y: 0, w: W, h: H }),
+              },
+              {
+                label: zh ? '全屏' : 'Full',
+                fn: () => {
+                  if (document.fullscreenElement)
+                    void document.exitFullscreen();
+                  else void sectionRef.current?.requestFullscreen();
+                },
+              },
+            ].map((b) => (
+              <button
+                key={b.label}
+                onClick={b.fn}
+                className="rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 py-1 text-xs"
               >
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={11}
-                  fill="#14506e"
-                  stroke="#fff"
-                  strokeWidth="1.5"
+                {b.label}
+              </button>
+            ))}
+          </div>
+          <svg
+            viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+            className="cursor-grab touch-none active:cursor-grabbing"
+            onWheel={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const cx =
+                view.x + ((e.clientX - rect.left) / rect.width) * view.w;
+              const cy =
+                view.y + ((e.clientY - rect.top) / rect.height) * view.h;
+              zoomBy(e.deltaY < 0 ? 0.85 : 1.18, cx, cy);
+            }}
+            onPointerDown={(e) => {
+              dragRef.current = { px: e.clientX, py: e.clientY, view };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const d = dragRef.current;
+              if (!d) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const dx = ((e.clientX - d.px) / rect.width) * d.view.w;
+              const dy = ((e.clientY - d.py) / rect.height) * d.view.h;
+              setView({
+                ...d.view,
+                x: Math.min(W - d.view.w, Math.max(0, d.view.x - dx)),
+                y: Math.min(H - d.view.h, Math.max(0, d.view.y - dy)),
+              });
+            }}
+            onPointerUp={() => {
+              dragRef.current = null;
+            }}
+
+            className="w-full"
+            role="img"
+            aria-label={zh ? '城市足迹连线图' : 'City footprint map'}
+          >
+            <defs>
+              <marker
+                id="fp-arrow"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="5"
+                markerHeight="5"
+                orient="auto-start-reverse"
+              >
+                <path d="M0,0 L10,5 L0,10 z" fill="var(--color-accent)" />
+              </marker>
+            </defs>
+            {features.map((f) => (
+              <path
+                key={f.properties.name}
+                d={featureToPath(f, fit)}
+                fill="var(--color-bg)"
+                stroke="var(--color-border)"
+                strokeWidth="0.6"
+              />
+            ))}
+            {cities.slice(1).map((c, i) => {
+              const [x1, y1] = projectIn(fit, cities[i].lng, cities[i].lat);
+              const [x2, y2] = projectIn(fit, c.lng, c.lat);
+              const mx = (x1 + x2) / 2;
+              const my = (y1 + y2) / 2 - Math.hypot(x2 - x1, y2 - y1) * 0.18;
+              const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
+              return (
+                <path
+                  key={`leg-${c.city}-${c.first}-${year}`}
+                  d={d}
+                  fill="none"
+                  stroke="#14506e"
+                  strokeOpacity="0.8"
+                  strokeWidth="1.6"
+                  pathLength={1}
+                  className="fp-leg"
+                  style={{ animationDelay: `${i * 700}ms` }}
                 />
-                <text
-                  x={x}
-                  y={y + 4}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight="600"
-                  fill="#fff"
+              );
+            })}
+            {cities.map((c, i) => {
+              const [x, y] = projectIn(fit, c.lng, c.lat);
+              return (
+                <g
+                  key={`${c.city}-${c.first}-${year}`}
+                  className="fp-stop cursor-pointer"
+                  style={{ animationDelay: `${i * 700}ms` }}
+                  onClick={() => setSelected(i)}
                 >
-                  {i + 1}
-                </text>
-                <g>
-                  <rect
-                    x={x + 14}
-                    y={y - 11}
-                    rx={9}
-                    height={20}
-                    width={c.city.length * 13 + 58}
-                    fill="var(--color-card)"
-                    stroke="var(--color-border)"
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={11}
+                    fill="#14506e"
+                    stroke="#fff"
+                    strokeWidth="1.5"
                   />
                   <text
-                    x={x + 22}
-                    y={y + 3}
-                    fontSize="12"
-                    fill="var(--color-text)"
+                    x={x}
+                    y={y + 4}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="600"
+                    fill="#fff"
                   >
-                    {c.city.replace(/市$/, '')}
-                    <tspan fill="var(--color-muted)">
-                      {' '}
-                      {c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km
-                    </tspan>
+                    {i + 1}
                   </text>
+                  <g>
+                    <rect
+                      x={x + 14}
+                      y={y - 11}
+                      rx={9}
+                      height={20}
+                      width={c.city.length * 13 + 58}
+                      fill="var(--color-card)"
+                      stroke="var(--color-border)"
+                    />
+                    <text
+                      x={x + 22}
+                      y={y + 3}
+                      fontSize="12"
+                      fill="var(--color-text)"
+                    >
+                      {c.city.replace(/市$/, '')}
+                      <tspan fill="var(--color-muted)">
+                        {' '}
+                        {c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km
+                      </tspan>
+                    </text>
+                  </g>
                 </g>
-              </g>
-            );
-          })}
-        </svg>
+              );
+            })}
+          </svg>
+        </div>
       )}
 
       <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
