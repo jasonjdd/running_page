@@ -176,6 +176,7 @@ export const FootprintMap = memo(function FootprintMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const rafRef = useRef(0);
+  const animGenRef = useRef(0);
   const [mapReady, setMapReady] = useState(0);
 
   // Create the real tile map once; style follows the app theme.
@@ -224,29 +225,42 @@ export const FootprintMap = memo(function FootprintMap({
 
   // Draw route + city circles as map layers (not HTML markers, so they
   // stay glued to their coordinates at every zoom). Replays the tour
-  // animation whenever the segments change.
+  // animation whenever the segments change; switching year/selection
+  // cancels the running animation immediately via cleanup + generation
+  // token, so no stale frames can draw the old route.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    const gen = ++animGenRef.current;
     if (!map.isStyleLoaded()) {
-      map.once('style.load', () => setMapReady((n) => n + 1));
-      return;
+      const onStyle = () => setMapReady((n) => n + 1);
+      map.once('style.load', onStyle);
+      return () => {
+        animGenRef.current += 1;
+        map.off('style.load', onStyle);
+      };
     }
     cancelAnimationFrame(rafRef.current);
     const LAYERS = [
+      'fp-traveler',
       'fp-label',
       'fp-count',
       'fp-circles',
       'fp-pulse',
       'fp-route',
       'fp-route-casing',
-      'fp-route-base',
       'fp-tracks',
     ];
     for (const id of LAYERS) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
-    for (const id of ['fp-cities', 'fp-route', 'fp-route-base', 'fp-tracks']) {
+    for (const id of [
+      'fp-cities',
+      'fp-route',
+      'fp-traveler',
+      'fp-pulse',
+      'fp-tracks',
+    ]) {
       if (map.getSource(id)) map.removeSource(id);
     }
     if (!cities.length) return;
@@ -254,48 +268,51 @@ export const FootprintMap = memo(function FootprintMap({
     const reduced = window.matchMedia(
       '(prefers-reduced-motion: reduce)'
     ).matches;
-
-    // Merged city circles: one per city, radius grows with run count.
-    const cityFeatures = merged.map((c) => ({
+    const radiusFor = (count: number) =>
+      Math.min(32, Math.max(12, 9 + Math.sqrt(count) * 1.5));
+    type Cum = {
+      city: string;
+      count: number;
+      km: number;
+      lat: number;
+      lng: number;
+    };
+    const featureOf = (c: Cum, scale = 1) => ({
       type: 'Feature' as const,
       properties: {
         city: c.city,
         count: c.count,
-        radius: Math.min(32, Math.max(12, 9 + Math.sqrt(c.count) * 1.5)),
+        radius: radiusFor(c.count) * scale,
         label: `${c.city.replace(/市$/, '')} ${c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km`,
       },
       geometry: { type: 'Point' as const, coordinates: [c.lng, c.lat] },
-    }));
-    map.addSource('fp-cities', {
-      type: 'geojson',
-      data: { type: 'FeatureCollection', features: cityFeatures },
     });
-    const cityFilter = (visible: string[]) =>
-      [
-        'in',
-        ['get', 'city'],
-        ['literal', visible],
-      ] as unknown as mapboxgl.FilterSpecification;
-    const addCityLayers = (visibleCities: string[]) => {
-      const filter = cityFilter(visibleCities);
+    const emptyFC = {
+      type: 'FeatureCollection' as const,
+      features: [] as never[],
+    };
+
+    map.addSource('fp-cities', { type: 'geojson', data: emptyFC });
+    map.addSource('fp-pulse', { type: 'geojson', data: emptyFC });
+    map.addSource('fp-traveler', { type: 'geojson', data: emptyFC });
+
+    const addCityLayers = () => {
       map.addLayer({
         id: 'fp-pulse',
         type: 'circle',
-        source: 'fp-cities',
-        filter: ['==', ['get', 'city'], ''],
+        source: 'fp-pulse',
         paint: {
-          'circle-radius': 12,
+          'circle-radius': ['get', 'radius'],
           'circle-color': 'rgba(232,89,12,0)',
           'circle-stroke-color': '#e8590c',
           'circle-stroke-width': 2,
-          'circle-stroke-opacity': 0,
+          'circle-stroke-opacity': ['get', 'opacity'],
         },
       });
       map.addLayer({
         id: 'fp-circles',
         type: 'circle',
         source: 'fp-cities',
-        filter,
         paint: {
           'circle-radius': ['get', 'radius'],
           'circle-color': 'rgba(20,80,110,0.08)',
@@ -307,7 +324,6 @@ export const FootprintMap = memo(function FootprintMap({
         id: 'fp-count',
         type: 'symbol',
         source: 'fp-cities',
-        filter,
         layout: {
           'text-field': ['to-string', ['get', 'count']],
           'text-font': ['Open Sans Bold'],
@@ -325,7 +341,6 @@ export const FootprintMap = memo(function FootprintMap({
         id: 'fp-label',
         type: 'symbol',
         source: 'fp-cities',
-        filter,
         layout: {
           'text-field': ['get', 'label'],
           'text-font': ['Noto Sans CJK JP Regular'],
@@ -343,6 +358,19 @@ export const FootprintMap = memo(function FootprintMap({
           'text-halo-width': 1.4,
         },
       });
+      map.addLayer({
+        id: 'fp-traveler',
+        type: 'circle',
+        source: 'fp-traveler',
+        paint: {
+          'circle-radius': ['get', 'radius'],
+          'circle-color': 'rgba(232,89,12,0.85)',
+          'circle-opacity': ['get', 'opacity'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.5,
+          'circle-stroke-opacity': ['get', 'opacity'],
+        },
+      });
     };
     const onCityClick = (e: mapboxgl.MapMouseEvent) => {
       const feats = map.queryRenderedFeatures(e.point, {
@@ -357,6 +385,19 @@ export const FootprintMap = memo(function FootprintMap({
       }
     };
     map.on('click', onCityClick);
+    const cleanup = () => {
+      animGenRef.current += 1;
+      cancelAnimationFrame(rafRef.current);
+      map.off('click', onCityClick);
+    };
+    const citiesSource = map.getSource('fp-cities') as mapboxgl.GeoJSONSource;
+    const setCities = (list: Cum[], scaleCity = '', scale = 1) =>
+      citiesSource.setData({
+        type: 'FeatureCollection',
+        features: list.map((c) =>
+          featureOf(c, c.city === scaleCity ? scale : 1)
+        ),
+      });
 
     if (selectedCity) {
       const lines: [number, number][][] = [];
@@ -397,17 +438,31 @@ export const FootprintMap = memo(function FootprintMap({
         },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
-      addCityLayers(merged.map((c) => c.city));
+      addCityLayers();
+      setCities(merged);
       if (!bounds.isEmpty())
         map.fitBounds(bounds, { padding: 40, duration: reduced ? 0 : 800 });
-      return () => {
-        map.off('click', onCityClick);
-      };
+      return cleanup;
     }
 
-    // Overview: arc legs between segment centres, drawn progressively.
+    // Overview tour: ONE route line, drawn progressively leg by leg.
+    // The casing shares the same source, so it only ever underlays the
+    // part already drawn — the full route is never pre-displayed.
     const centre = new Map(merged.map((c) => [c.city, c]));
-    const legs: [number, number][][] = [];
+    interface Leg {
+      pts: [number, number][];
+      at: (t: number) => [number, number];
+      dest: string;
+      revisit: boolean;
+      countBefore: number;
+      countAfter: number;
+      tEdge: number;
+    }
+    const legs: Leg[] = [];
+    const seen = new Set<string>([cities[0].city]);
+    const cumCount = new Map<string, number>([
+      [cities[0].city, cities[0].count],
+    ]);
     for (let i = 1; i < cities.length; i++) {
       const a = centre.get(cities[i - 1].city)!;
       const b = centre.get(cities[i].city)!;
@@ -415,30 +470,36 @@ export const FootprintMap = memo(function FootprintMap({
       const [x2, y2] = [b.lng, b.lat];
       const mx = (x1 + x2) / 2;
       const my = (y1 + y2) / 2 + Math.hypot(x2 - x1, y2 - y1) * 0.18;
+      const at = (t: number): [number, number] => [
+        (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * mx + t * t * x2,
+        (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * my + t * t * y2,
+      ];
       const pts: [number, number][] = [];
-      for (let t = 0; t <= 1.0001; t += 0.05) {
-        pts.push([
-          (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * mx + t * t * x2,
-          (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * my + t * t * y2,
-        ]);
-      }
-      legs.push(pts);
+      for (let t = 0; t <= 1.0001; t += 0.02) pts.push(at(Math.min(1, t)));
+      const dest = cities[i].city;
+      const before = cumCount.get(dest) ?? 0;
+      legs.push({
+        pts,
+        at,
+        dest,
+        revisit: seen.has(dest),
+        countBefore: before,
+        countAfter: before + cities[i].count,
+        tEdge: 1,
+      });
+      seen.add(dest);
+      cumCount.set(dest, before + cities[i].count);
     }
     const routeData = (coords: [number, number][][]) => ({
       type: 'Feature' as const,
       properties: {},
       geometry: { type: 'MultiLineString' as const, coordinates: coords },
     });
-    // Static underlay (casing + faint line) guarantees the route is
-    // visible even if the animation loop is throttled.
-    map.addSource('fp-route-base', {
-      type: 'geojson',
-      data: routeData(legs),
-    });
+    map.addSource('fp-route', { type: 'geojson', data: routeData([]) });
     map.addLayer({
       id: 'fp-route-casing',
       type: 'line',
-      source: 'fp-route-base',
+      source: 'fp-route',
       paint: {
         'line-color': dark ? '#000000' : '#ffffff',
         'line-opacity': 0.55,
@@ -446,18 +507,6 @@ export const FootprintMap = memo(function FootprintMap({
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     });
-    map.addLayer({
-      id: 'fp-route-base',
-      type: 'line',
-      source: 'fp-route-base',
-      paint: {
-        'line-color': dark ? '#7fb3d5' : '#14506e',
-        'line-opacity': 0.45,
-        'line-width': 2.5,
-      },
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-    });
-    map.addSource('fp-route', { type: 'geojson', data: routeData(legs) });
     map.addLayer({
       id: 'fp-route',
       type: 'line',
@@ -469,7 +518,7 @@ export const FootprintMap = memo(function FootprintMap({
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     });
-    addCityLayers(reduced ? merged.map((c) => c.city) : []);
+    addCityLayers();
 
     const bounds = new mapboxgl.LngLatBounds();
     merged.forEach((c) => bounds.extend([c.lng, c.lat]));
@@ -479,67 +528,188 @@ export const FootprintMap = memo(function FootprintMap({
         maxZoom: 10,
         duration: 0,
       });
-
-    const source = map.getSource('fp-route') as mapboxgl.GeoJSONSource;
-    const legMs = reduced ? 0 : 700;
-    const shown: string[] = [];
-    let pulseCity = '';
-    let pulseStart = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const elapsed = now - start;
-      const doneLegs = legMs ? Math.floor(elapsed / legMs) : legs.length;
-      const partial = legMs ? (elapsed % legMs) / legMs : 1;
-      const coords: [number, number][][] = legs.slice(0, doneLegs);
-      if (doneLegs < legs.length && partial > 0) {
-        const leg = legs[doneLegs];
-        const n = Math.max(2, Math.ceil(leg.length * partial));
-        coords.push(leg.slice(0, n));
-      }
-      source.setData(routeData(coords));
-      // City circle appears when the line arrives, with a pulse ring.
-      const arrived = Math.min(cities.length - 1, doneLegs);
-      let changed = false;
-      for (let i = 0; i <= arrived; i++) {
-        const city = cities[i].city;
-        if (!shown.includes(city)) {
-          shown.push(city);
-          changed = true;
-          pulseCity = city;
-          pulseStart = now;
+    // For revisits the drawn line stops at the existing circle's edge;
+    // the traveller ball then rolls in and fuses with it.
+    for (const leg of legs) {
+      if (!leg.revisit) continue;
+      const dest = centre.get(leg.dest)!;
+      const cPx = map.project([dest.lng, dest.lat]);
+      const touch = radiusFor(leg.countBefore) + 7;
+      leg.tEdge = 0.55;
+      for (let t = 0.55; t <= 1; t += 0.01) {
+        const p = map.project(leg.at(t));
+        if (Math.hypot(p.x - cPx.x, p.y - cPx.y) <= touch) {
+          leg.tEdge = t;
+          break;
         }
       }
-      if (changed && map.getLayer('fp-circles')) {
-        const filter = cityFilter([...shown]);
-        for (const id of ['fp-circles', 'fp-count', 'fp-label'])
-          map.setFilter(id, filter);
-        map.setFilter('fp-pulse', ['==', ['get', 'city'], pulseCity]);
+    }
+
+    const routeSource = map.getSource('fp-route') as mapboxgl.GeoJSONSource;
+    const travelerSource = map.getSource(
+      'fp-traveler'
+    ) as mapboxgl.GeoJSONSource;
+    const pulseSource = map.getSource('fp-pulse') as mapboxgl.GeoJSONSource;
+    const pointData = (
+      coord: [number, number] | null,
+      radius: number,
+      opacity: number
+    ) => ({
+      type: 'FeatureCollection' as const,
+      features: coord
+        ? [
+            {
+              type: 'Feature' as const,
+              properties: { radius, opacity },
+              geometry: { type: 'Point' as const, coordinates: coord },
+            },
+          ]
+        : [],
+    });
+
+    if (reduced || !legs.length) {
+      routeSource.setData(routeData(legs.map((l) => l.pts)));
+      setCities(merged);
+      return cleanup;
+    }
+
+    // Cumulative per-city totals as the tour arrives: the number inside
+    // a circle is the running total, updated when a revisit fuses.
+    const cum = new Map<string, Cum>();
+    const order: string[] = [];
+    const arrive = (seg: CityStat) => {
+      const m = centre.get(seg.city)!;
+      const prev = cum.get(seg.city);
+      if (prev) {
+        prev.count += seg.count;
+        prev.km += seg.km;
+      } else {
+        cum.set(seg.city, {
+          city: seg.city,
+          count: seg.count,
+          km: seg.km,
+          lat: m.lat,
+          lng: m.lng,
+        });
+        order.push(seg.city);
       }
-      if (pulseCity && map.getLayer('fp-pulse')) {
-        const t = Math.min(1, (now - pulseStart) / 900);
-        const base =
-          cityFeatures.find((f) => f.properties.city === pulseCity)?.properties
-            .radius ?? 12;
-        map.setPaintProperty(
-          'fp-pulse',
-          'circle-radius',
-          base * (0.7 + 1.5 * t)
-        );
-        map.setPaintProperty(
-          'fp-pulse',
-          'circle-stroke-opacity',
-          0.9 * (1 - t)
-        );
-        if (t >= 1) pulseCity = '';
+    };
+    arrive(cities[0]);
+
+    const segMs = legs.length > 30 ? 380 : legs.length > 15 ? 540 : 820;
+    const drawMs = segMs * 0.62;
+    const fuseMs = segMs - drawMs;
+    const initialMs = fuseMs;
+    const totalMs = initialMs + legs.length * segMs;
+    const arrivedFlag = new Array<boolean>(legs.length).fill(false);
+    const countedFlag = new Array<boolean>(legs.length).fill(false);
+    const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
+    const start = performance.now();
+
+    const tick = (now: number) => {
+      if (gen !== animGenRef.current) return; // superseded: stop dead
+      const elapsed = now - start;
+      // Process every transition up to now (frame drops included).
+      for (let i = 0; i < legs.length; i++) {
+        const legStart = initialMs + i * segMs;
+        if (!arrivedFlag[i] && elapsed >= legStart + drawMs) {
+          arrivedFlag[i] = true;
+          if (!legs[i].revisit) arrive(cities[i + 1]);
+        }
+        if (!countedFlag[i] && elapsed >= legStart + drawMs + fuseMs / 2) {
+          countedFlag[i] = true;
+          if (legs[i].revisit) arrive(cities[i + 1]);
+        }
       }
-      if (doneLegs < legs.length || pulseCity)
+      const shown = order.map((city) => cum.get(city)!);
+
+      if (elapsed < initialMs) {
+        const t = elapsed / initialMs;
+        const c0 = shown[0];
+        setCities(shown, c0.city, 0.6 + 0.55 * Math.sin((Math.PI / 2) * t));
+        pulseSource.setData(
+          pointData(
+            [c0.lng, c0.lat],
+            radiusFor(c0.count) * (0.7 + 1.6 * t),
+            0.9 * (1 - t)
+          )
+        );
+        travelerSource.setData(pointData(null, 0, 0));
+        routeSource.setData(routeData([]));
         rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      const idx = Math.min(
+        legs.length - 1,
+        Math.floor((elapsed - initialMs) / segMs)
+      );
+      const leg = legs[idx];
+      const legElapsed = elapsed - initialMs - idx * segMs;
+      const dest = centre.get(leg.dest)!;
+      const coords: [number, number][][] = legs.slice(0, idx).map((l) => l.pts);
+      const partial = (headT: number) => {
+        const n = Math.max(2, Math.ceil(leg.pts.length * headT));
+        return [...leg.pts.slice(0, n - 1), leg.at(headT)];
+      };
+
+      if (legElapsed < drawMs) {
+        // Drawing: single line grows, traveller ball rides its head.
+        const t = legElapsed / drawMs;
+        const headT = (leg.revisit ? leg.tEdge : 1) * t;
+        coords.push(partial(headT));
+        routeSource.setData(routeData(coords));
+        travelerSource.setData(pointData(leg.at(headT), 7, 0.9));
+        pulseSource.setData(pointData(null, 0, 0));
+        setCities(shown);
+      } else if (elapsed < totalMs) {
+        // Arrival: fuse with the existing circle (revisit) or pop in
+        // with a pulse ring (first visit).
+        const t = Math.min(1, (legElapsed - drawMs) / fuseMs);
+        if (leg.revisit) {
+          const headT = leg.tEdge + (1 - leg.tEdge) * easeOut(t);
+          coords.push(partial(headT));
+          routeSource.setData(routeData(coords));
+          const rAfter = radiusFor(leg.countAfter);
+          travelerSource.setData(
+            pointData(
+              leg.at(headT),
+              7 + (rAfter - 7) * easeOut(t),
+              0.9 * (1 - t)
+            )
+          );
+          pulseSource.setData(
+            pointData(
+              [dest.lng, dest.lat],
+              rAfter * (0.8 + 1.3 * t),
+              0.7 * (1 - t)
+            )
+          );
+          setCities(shown, leg.dest, 1 + 0.3 * Math.sin(Math.PI * t));
+        } else {
+          coords.push(leg.pts);
+          routeSource.setData(routeData(coords));
+          travelerSource.setData(
+            pointData([dest.lng, dest.lat], 7 * (1 - t), 0.9 * (1 - t))
+          );
+          const r = radiusFor(leg.countAfter);
+          pulseSource.setData(
+            pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * t), 0.9 * (1 - t))
+          );
+          setCities(shown, leg.dest, 0.6 + 0.55 * Math.sin((Math.PI / 2) * t));
+        }
+      } else {
+        // Finished: full route, final totals, no traveller/pulse.
+        routeSource.setData(routeData(legs.map((l) => l.pts)));
+        travelerSource.setData(pointData(null, 0, 0));
+        pulseSource.setData(pointData(null, 0, 0));
+        setCities(merged);
+        return;
+      }
+      rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafRef.current);
-      map.off('click', onCityClick);
-    };
+    return cleanup;
   }, [cities, merged, selectedCity, mapReady, dark]);
 
   return (
