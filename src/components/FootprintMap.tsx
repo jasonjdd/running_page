@@ -76,6 +76,7 @@ export const FootprintMap = memo(function FootprintMap({
   const zh = locale === 'zh';
   const [year, setYear] = useState<string>(String(new Date().getFullYear()));
   const [selected, setSelected] = useState<number | null>(null);
+  const [selectedMerged, setSelectedMerged] = useState<string | null>(null);
 
   const runs = useMemo(
     () => activities.filter((a) => a.type === 'Run'),
@@ -148,7 +149,29 @@ export const FootprintMap = memo(function FootprintMap({
       .map((s) => ({ ...s, lat: s.latSum / s.n, lng: s.lngSum / s.n }));
   }, [runs, year]);
 
-  const selectedCity = selected === null ? null : (cities[selected] ?? null);
+  const merged = useMemo<CityStat[]>(() => {
+    const map = new Map<string, CityStat>();
+    for (const seg of cities) {
+      const m = map.get(seg.city);
+      if (!m) {
+        map.set(seg.city, { ...seg, activities: [...seg.activities] });
+      } else {
+        m.lat = (m.lat * m.count + seg.lat * seg.count) / (m.count + seg.count);
+        m.lng = (m.lng * m.count + seg.lng * seg.count) / (m.count + seg.count);
+        m.count += seg.count;
+        m.km += seg.km;
+        m.last = seg.last;
+        m.activities.push(...seg.activities);
+      }
+    }
+    return [...map.values()];
+  }, [cities]);
+  const selectedCity =
+    selectedMerged !== null
+      ? (merged.find((c) => c.city === selectedMerged) ?? null)
+      : selected === null
+        ? null
+        : (cities[selected] ?? null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<mapboxgl.Marker[]>([]);
@@ -204,10 +227,14 @@ export const FootprintMap = memo(function FootprintMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    if (!map.isStyleLoaded()) {
+      map.once('style.load', () => setMapReady((n) => n + 1));
+      return;
+    }
     cancelAnimationFrame(rafRef.current);
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
-    for (const id of ['fp-route', 'fp-tracks']) {
+    for (const id of ['fp-route', 'fp-route-base', 'fp-tracks']) {
       if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(id)) map.removeSource(id);
     }
@@ -217,16 +244,28 @@ export const FootprintMap = memo(function FootprintMap({
       '(prefers-reduced-motion: reduce)'
     ).matches;
 
-    const makeMarker = (c: CityStat, i: number, pulse: boolean) => {
+    // Markers are merged per city. Animation lives only on inner
+    // elements; the Marker root keeps Mapbox's positioning transform.
+    const makeMarker = (c: CityStat, pulse: boolean) => {
+      const size = Math.round(
+        Math.min(64, Math.max(24, 18 + Math.sqrt(c.count) * 3))
+      );
       const el = document.createElement('div');
       el.className = 'fp-marker';
+      el.style.width = `${size}px`;
+      el.style.height = `${size}px`;
       el.innerHTML =
+        `<span class="fp-inner${pulse ? ' fp-pop' : ''}">` +
         (pulse ? '<span class="fp-pulse"></span>' : '') +
-        `<span class="fp-circle">${c.count}</span>` +
+        `<span class="fp-circle" style="font-size:${size >= 44 ? 15 : 12}px">${c.count}</span>` +
+        `</span>` +
         `<span class="fp-label">${c.city.replace(/市$/, '')}<span class="fp-km"> ${c.km >= 100 ? Math.round(c.km) : c.km.toFixed(1)} km</span></span>`;
-      el.title = `${i + 1} · ${c.city} · ${c.count}`;
-      el.addEventListener('click', () => setSelected(i));
-      const marker = new mapboxgl.Marker({ element: el, anchor: 'left' })
+      el.title = `${c.city} · ${c.count}`;
+      el.addEventListener('click', () => {
+        setSelected(null);
+        setSelectedMerged(c.city);
+      });
+      const marker = new mapboxgl.Marker({ element: el, anchor: 'center' })
         .setLngLat([c.lng, c.lat])
         .addTo(map);
       markersRef.current.push(marker);
@@ -272,17 +311,20 @@ export const FootprintMap = memo(function FootprintMap({
         },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
-      cities.forEach((c, i) => makeMarker(c, i, false));
+      merged.forEach((c) => makeMarker(c, false));
       if (!bounds.isEmpty())
         map.fitBounds(bounds, { padding: 40, duration: reduced ? 0 : 800 });
       return;
     }
 
     // Overview: arc legs between segment centres, drawn progressively.
+    const centre = new Map(merged.map((c) => [c.city, c]));
     const legs: [number, number][][] = [];
     for (let i = 1; i < cities.length; i++) {
-      const [x1, y1] = [cities[i - 1].lng, cities[i - 1].lat];
-      const [x2, y2] = [cities[i].lng, cities[i].lat];
+      const a = centre.get(cities[i - 1].city)!;
+      const b = centre.get(cities[i].city)!;
+      const [x1, y1] = [a.lng, a.lat];
+      const [x2, y2] = [b.lng, b.lat];
       const mx = (x1 + x2) / 2;
       const my = (y1 + y2) / 2 + Math.hypot(x2 - x1, y2 - y1) * 0.18;
       const pts: [number, number][] = [];
@@ -294,12 +336,29 @@ export const FootprintMap = memo(function FootprintMap({
       }
       legs.push(pts);
     }
+    // Static faint underlay guarantees the route is visible even if the
+    // animation frame loop is throttled; bright overlay draws progressively.
+    map.addSource('fp-route-base', {
+      type: 'geojson',
+      data: {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'MultiLineString', coordinates: legs },
+      },
+    });
+    map.addLayer({
+      id: 'fp-route-base',
+      type: 'line',
+      source: 'fp-route-base',
+      paint: { 'line-color': '#14506e', 'line-opacity': 0.35, 'line-width': 2 },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    });
     map.addSource('fp-route', {
       type: 'geojson',
       data: {
         type: 'Feature',
         properties: {},
-        geometry: { type: 'MultiLineString', coordinates: [] },
+        geometry: { type: 'MultiLineString', coordinates: legs },
       },
     });
     map.addLayer({
@@ -307,15 +366,15 @@ export const FootprintMap = memo(function FootprintMap({
       type: 'line',
       source: 'fp-route',
       paint: {
-        'line-color': '#14506e',
-        'line-opacity': 0.85,
-        'line-width': 2,
+        'line-color': '#e8590c',
+        'line-opacity': 0.95,
+        'line-width': 2.5,
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     });
 
     const bounds = new mapboxgl.LngLatBounds();
-    cities.forEach((c) => bounds.extend([c.lng, c.lat]));
+    merged.forEach((c) => bounds.extend([c.lng, c.lat]));
     map.fitBounds(bounds, {
       padding: { top: 60, bottom: 60, left: 50, right: 130 },
       maxZoom: 10,
@@ -324,7 +383,7 @@ export const FootprintMap = memo(function FootprintMap({
 
     const source = map.getSource('fp-route') as mapboxgl.GeoJSONSource;
     const legMs = reduced ? 0 : 700;
-    const shown = new Set<number>();
+    const shown = new Set<string>();
     const start = performance.now();
     const tick = (now: number) => {
       const elapsed = now - start;
@@ -344,16 +403,18 @@ export const FootprintMap = memo(function FootprintMap({
       // A city circle pops with a pulse ring when the line arrives.
       const arrived = Math.min(cities.length - 1, doneLegs);
       for (let i = 0; i <= arrived; i++) {
-        if (!shown.has(i)) {
-          shown.add(i);
-          makeMarker(cities[i], i, !reduced);
+        const city = cities[i].city;
+        if (!shown.has(city)) {
+          shown.add(city);
+          const m = centre.get(city);
+          if (m) makeMarker(m, !reduced);
         }
       }
       if (doneLegs < legs.length) rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [cities, selectedCity, mapReady]);
+  }, [cities, merged, selectedCity, mapReady]);
 
   return (
     <section
@@ -372,7 +433,10 @@ export const FootprintMap = memo(function FootprintMap({
           {selectedCity && (
             <button
               className="rounded-lg border border-[var(--color-border)] px-3 py-1 text-sm"
-              onClick={() => setSelected(null)}
+              onClick={() => {
+                setSelected(null);
+                setSelectedMerged(null);
+              }}
             >
               {zh ? '返回全国' : 'Back'}
             </button>
@@ -386,6 +450,7 @@ export const FootprintMap = memo(function FootprintMap({
               onChange={(e) => {
                 setYear(e.target.value);
                 setSelected(null);
+                setSelectedMerged(null);
               }}
             >
               <option value="all">{zh ? '全部' : 'All'}</option>
@@ -405,20 +470,27 @@ export const FootprintMap = memo(function FootprintMap({
         </p>
       )}
       <style>{`
-        .fp-marker { display:flex; align-items:center; gap:4px; cursor:pointer; position:relative; }
-        .fp-circle { width:30px; height:30px; border-radius:50%; flex:none;
-          background:rgba(20,80,110,.25); border:2px solid #14506e; color:#14506e;
+        .fp-marker { cursor:pointer; position:relative; }
+        .fp-inner { position:absolute; inset:0; display:block; }
+        .fp-pop { animation:fp-pop 350ms ease-out; }
+        @keyframes fp-pop { from { transform:scale(.4); opacity:0; }
+          to { transform:scale(1); opacity:1; } }
+        .fp-circle { position:absolute; inset:0; border-radius:50%;
+          background:rgba(20,80,110,.08); border:2px solid #14506e; color:#14506e;
           display:flex; align-items:center; justify-content:center;
-          font-size:12px; font-weight:700; margin-left:-15px; }
-        .fp-label { background:rgba(255,255,255,.92); color:#1a1a1a; border:1px solid rgba(0,0,0,.12);
+          font-weight:700; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
+        .fp-label { position:absolute; left:calc(100% + 4px); top:50%;
+          transform:translateY(-50%);
+          background:rgba(255,255,255,.92); color:#1a1a1a; border:1px solid rgba(0,0,0,.12);
           border-radius:9px; padding:1px 8px; font-size:12px; white-space:nowrap; }
         .fp-km { color:#666; }
-        .fp-pulse { position:absolute; left:-15px; top:50%; width:30px; height:30px;
-          margin-top:-15px; border-radius:50%; border:2px solid #14506e;
-          animation:fp-pulse 900ms ease-out forwards; pointer-events:none; }
-        @keyframes fp-pulse { from { transform:scale(.6); opacity:.9; }
-          to { transform:scale(2.4); opacity:0; } }
-        @media (prefers-reduced-motion: reduce) { .fp-pulse { display:none; } }
+        .fp-pulse { position:absolute; inset:0; border-radius:50%;
+          border:2px solid #e8590c; pointer-events:none;
+          animation:fp-pulse 900ms ease-out forwards; }
+        @keyframes fp-pulse { from { transform:scale(.7); opacity:.9; }
+          to { transform:scale(2.2); opacity:0; } }
+        @media (prefers-reduced-motion: reduce) {
+          .fp-pulse { display:none; } .fp-pop { animation:none; } }
       `}</style>
       <div
         ref={containerRef}
@@ -430,7 +502,10 @@ export const FootprintMap = memo(function FootprintMap({
       <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
         <button
           aria-pressed={selected === null}
-          onClick={() => setSelected(null)}
+          onClick={() => {
+            setSelected(null);
+            setSelectedMerged(null);
+          }}
           className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium ${selected === null ? 'bg-[#14506e] text-white' : 'border border-[var(--color-border)]'}`}
         >
           {zh ? '全部' : 'All'} ({cities.length})
@@ -439,7 +514,10 @@ export const FootprintMap = memo(function FootprintMap({
           <button
             key={`${c.city}-${c.first}`}
             aria-pressed={selected === i}
-            onClick={() => setSelected(selected === i ? null : i)}
+            onClick={() => {
+              setSelectedMerged(null);
+              setSelected(selected === i ? null : i);
+            }}
             className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-[var(--color-bg)] ${selected === i ? 'bg-[var(--color-bg)] font-medium' : ''}`}
           >
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#14506e] text-[10px] font-semibold text-white">
