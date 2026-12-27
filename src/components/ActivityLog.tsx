@@ -184,17 +184,39 @@ export function ActivityLog({
       </p>
       {/* Table */}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[760px] text-sm">
+        <table className="w-full min-w-[920px] text-sm">
+          <colgroup>
+            <col className="w-[150px]" />
+            <col className="w-[120px]" />
+            <col />
+            <col className="w-[92px]" />
+            <col className="w-[84px]" />
+            <col className="w-[96px]" />
+            <col className="w-[52px]" />
+            <col className="w-[168px]" />
+          </colgroup>
           <thead>
             <tr className="border-b border-[var(--color-border)] text-left text-[var(--color-muted)]">
-              <th className="pb-3 font-medium">{t('date')}</th>
-              <th className="pb-3 font-medium">{t('type')}</th>
-              <th className="pb-3 font-medium">{t('name')}</th>
-              <th className="pb-3 font-medium">{t('distance')}</th>
-              <th className="pb-3 font-medium">{t('duration')}</th>
-              <th className="pb-3 font-medium">{t('pace')}</th>
-              <th className="pb-3 font-medium">{t('hr')}</th>
-              <th className="pb-3 font-medium">
+              <th className="pb-3 font-medium whitespace-nowrap">
+                {t('date')}
+              </th>
+              <th className="pb-3 font-medium whitespace-nowrap">
+                {t('type')}
+              </th>
+              <th className="pb-3 font-medium whitespace-nowrap">
+                {t('name')}
+              </th>
+              <th className="pb-3 font-medium whitespace-nowrap">
+                {t('distance')}
+              </th>
+              <th className="pb-3 font-medium whitespace-nowrap">
+                {t('duration')}
+              </th>
+              <th className="pb-3 font-medium whitespace-nowrap">
+                {t('pace')}
+              </th>
+              <th className="pb-3 font-medium whitespace-nowrap">{t('hr')}</th>
+              <th className="pb-3 font-medium whitespace-nowrap">
                 {locale === 'zh' ? '天气' : 'Weather'}
               </th>
             </tr>
@@ -239,16 +261,18 @@ export function ActivityLog({
                         : 'hover:bg-[var(--color-bg)]'
                     }`}
                   >
-                    <td className="py-3 text-[var(--color-muted)]">
+                    <td className="py-3 whitespace-nowrap text-[var(--color-muted)]">
                       {a.start_date_local.slice(0, 16).replace('T', ' ')}
                     </td>
-                    <td className="py-3">
+                    <td className="py-3 whitespace-nowrap">
                       <span className="text-[var(--color-muted)]">
                         {typeIcon(a.type)} {a.type}
                       </span>
                     </td>
-                    <td className="py-3">{a.name || t('run')}</td>
-                    <td className="py-3 font-mono font-medium">
+                    <td className="min-w-[200px] py-3 break-words">
+                      {a.name || t('run')}
+                    </td>
+                    <td className="py-3 font-mono font-medium whitespace-nowrap">
                       {a.distance > 0 ? (
                         <>
                           {(a.distance / 1000).toFixed(1)}
@@ -263,13 +287,13 @@ export function ActivityLog({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 text-[var(--color-muted)]">
+                    <td className="py-3 whitespace-nowrap text-[var(--color-muted)]">
                       {formatDuration(a.moving_time)}
                     </td>
-                    <td className="py-3 text-[var(--color-muted)]">
+                    <td className="py-3 whitespace-nowrap text-[var(--color-muted)]">
                       {formatPaceWithUnit(a.type, a.average_speed)}
                     </td>
-                    <td className="py-3 text-[var(--color-muted)]">
+                    <td className="py-3 whitespace-nowrap text-[var(--color-muted)]">
                       {a.average_heartrate
                         ? Math.round(a.average_heartrate)
                         : '--'}

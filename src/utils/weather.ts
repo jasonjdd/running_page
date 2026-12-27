@@ -1,4 +1,4 @@
-// Weather recorded at each run's start, backfilled from Open-Meteo
+// Weather recorded at each activity's start, backfilled from Open-Meteo
 // by run_page/weather_sync.py and keyed by run_id.
 import weatherData from '@/static/weather.json';
 
@@ -11,6 +11,7 @@ export interface ActivityWeather {
   wind_direction: number;
   wind_direction_text: string;
   humidity: number;
+  source?: 'track' | 'city' | 'nearest';
 }
 
 const weatherByRunId = weatherData as Record<string, ActivityWeather>;

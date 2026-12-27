@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Backfill historical weather for Run activities from Open-Meteo.
+"""Backfill historical weather for all activities from Open-Meteo.
 
-Reads src/static/activities.json, decodes the first point of each Run's
-summary_polyline (WGS84, same as Open-Meteo), and writes
-src/static/weather.json keyed by run_id. Incremental: run_ids already
-present are skipped, so re-running only fetches new activities.
+Reads src/static/activities.json and writes src/static/weather.json
+keyed by run_id. Coordinates come from, in order: the first point of
+the activity's summary_polyline (WGS84, same as Open-Meteo), a city
+parsed from location_country, or the nearest-in-time activity that
+has coordinates (indoor training has neither track nor location).
+Each record carries a "source" field: track / city / nearest.
+Incremental: run_ids already present are skipped.
 
 Requests are batched by 0.1-degree coordinate cell and calendar year,
 so a full backfill of ~1000 activities needs only a few dozen requests.
@@ -64,6 +67,42 @@ WEATHER_DESCRIPTIONS = {
 }
 
 COMPASS = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+
+# City-centre coordinates for activities without a track. Covers the
+# cities present in the data; extend as new cities appear.
+CITY_COORDS = {
+    "北京": (39.9042, 116.4074),
+    "北京市": (39.9042, 116.4074),
+    "苏州": (31.2989, 120.5853),
+    "苏州市": (31.2989, 120.5853),
+    "保定": (38.8744, 115.4646),
+    "保定市": (38.8744, 115.4646),
+    "易县": (39.3547, 115.4989),
+    "上海": (31.2304, 121.4737),
+    "上海市": (31.2304, 121.4737),
+    "天津": (39.3434, 117.3616),
+    "天津市": (39.3434, 117.3616),
+    "广州": (23.1291, 113.2644),
+    "广州市": (23.1291, 113.2644),
+    "深圳": (22.5431, 114.0579),
+    "深圳市": (22.5431, 114.0579),
+    "西安": (34.3416, 108.9398),
+    "西安市": (34.3416, 108.9398),
+    "台州": (28.6564, 121.4208),
+    "台州市": (28.6564, 121.4208),
+}
+
+
+def city_coords(location):
+    """Coordinates for a city named in a location_country string."""
+    if not location:
+        return None
+    # Prefer the longest match so 北京市 wins over 北京, and a full
+    # address ending in 北京市 still resolves.
+    matches = [name for name in CITY_COORDS if name in location]
+    if not matches:
+        return None
+    return CITY_COORDS[max(matches, key=len)]
 
 
 def compass_text(degrees):
@@ -155,23 +194,78 @@ def sync_weather(verbose=True):
         with open(WEATHER_FILE, encoding="utf-8") as f:
             weather = json.load(f)
 
-    runs = [a for a in activities if a.get("type") == "Run"]
-    no_track = [a for a in runs if not a.get("summary_polyline")]
+    # Resolve coordinates for every activity first: track, then city,
+    # then nearest-in-time activity that resolved (for indoor training).
+    resolved = {}  # run_id -> (lat, lng, source)
+    for activity in activities:
+        if activity.get("summary_polyline"):
+            try:
+                lat, lng = decode_first_point(activity["summary_polyline"])
+                resolved[activity["run_id"]] = (lat, lng, "track")
+                continue
+            except Exception:
+                pass
+        coords = city_coords(activity.get("location_country"))
+        if coords:
+            resolved[activity["run_id"]] = (coords[0], coords[1], "city")
+    anchors = sorted(
+        (a["start_date_local"], resolved[a["run_id"]][:2])
+        for a in activities
+        if a["run_id"] in resolved
+    )
+    if anchors:
+        import bisect
+
+        anchor_times = [t for t, _ in anchors]
+        for activity in activities:
+            if activity["run_id"] in resolved:
+                continue
+            idx = bisect.bisect_left(anchor_times, activity["start_date_local"])
+            candidates = []
+            if idx < len(anchors):
+                candidates.append(anchors[idx])
+            if idx > 0:
+                candidates.append(anchors[idx - 1])
+            nearest = min(
+                candidates,
+                key=lambda c: abs(
+                    (
+                        datetime.strptime(c[0][:19], "%Y-%m-%d %H:%M:%S")
+                        - datetime.strptime(
+                            activity["start_date_local"][:19], "%Y-%m-%d %H:%M:%S"
+                        )
+                    ).total_seconds()
+                ),
+            )
+            lat, lng = nearest[1]
+            resolved[activity["run_id"]] = (lat, lng, "nearest")
+
+    # Tag pre-existing records (all were track-based runs).
+    for record in weather.values():
+        record.setdefault("source", "track")
+
     pending = [
-        a for a in runs if a.get("summary_polyline") and str(a["run_id"]) not in weather
+        a
+        for a in activities
+        if str(a["run_id"]) not in weather and a["run_id"] in resolved
     ]
+    unresolved = [a for a in activities if a["run_id"] not in resolved]
     if verbose:
         print(
-            f"weather_sync: {len(runs)} runs, {len(weather)} already stored, "
-            f"{len(pending)} pending, {len(no_track)} without track skipped"
+            f"weather_sync: {len(activities)} activities, "
+            f"{len(weather)} already stored, {len(pending)} pending, "
+            f"{len(unresolved)} without coordinates"
         )
     if not pending:
+        with open(WEATHER_FILE, "w", encoding="utf-8") as f:
+            json.dump(weather, f, ensure_ascii=False, sort_keys=True)
+            f.write("\n")
         return weather
 
-    # Group pending runs by 0.1-degree cell and year to batch requests.
+    # Group pending activities by 0.1-degree cell and year to batch.
     groups = defaultdict(list)
     for activity in pending:
-        lat, lng = decode_first_point(activity["summary_polyline"])
+        lat, lng, _source = resolved[activity["run_id"]]
         cell = (round(lat, 1), round(lng, 1))
         year = activity["start_date_local"][:4]
         groups[(cell, year)].append((activity, lat, lng))
@@ -208,6 +302,7 @@ def sync_weather(verbose=True):
                 "wind_direction": record["wind_direction"],
                 "wind_direction_text": compass_text(record["wind_direction"]),
                 "humidity": record["humidity"],
+                "source": resolved[activity["run_id"]][2],
             }
             added += 1
 

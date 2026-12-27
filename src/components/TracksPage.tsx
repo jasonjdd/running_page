@@ -284,7 +284,7 @@ export function TracksPage({
   ];
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 py-5 sm:px-6 sm:py-6">
+    <div className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6">
       {/* Top bar: back + title */}
       <div className="mb-5 flex items-center gap-4">
         <button
