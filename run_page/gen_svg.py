@@ -24,6 +24,16 @@ __app_author__ = "flopp.net"
 def main():
     """Handle command line arguments and call other modules as needed."""
 
+    # Incrementally backfill weather for new Run activities. Wrapped so a
+    # weather API outage can never break the daily data sync; missing
+    # weather simply does not render on the page and retries next sync.
+    try:
+        from weather_sync import sync_weather
+
+        sync_weather(verbose=False)
+    except Exception as error:
+        print(f"weather sync skipped: {error}")
+
     p = poster.Poster()
     drawers = {
         "grid": grid_drawer.GridDrawer(p),

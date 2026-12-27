@@ -1,7 +1,8 @@
-import { useState, useMemo } from 'react';
+import { Fragment, useState, useMemo } from 'react';
 import type { Activity, SportFilter } from '../types';
 import { formatDuration, formatPace } from '../hooks/useActivities';
 import { useLocale } from '../hooks/useLocale';
+import { weatherForRun, weatherIcon } from '@/utils/weather';
 
 interface ActivityLogProps {
   activities: Activity[];
@@ -183,7 +184,7 @@ export function ActivityLog({
       </p>
       {/* Table */}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="w-full min-w-[760px] text-sm">
           <thead>
             <tr className="border-b border-[var(--color-border)] text-left text-[var(--color-muted)]">
               <th className="pb-3 font-medium">{t('date')}</th>
@@ -193,13 +194,16 @@ export function ActivityLog({
               <th className="pb-3 font-medium">{t('duration')}</th>
               <th className="pb-3 font-medium">{t('pace')}</th>
               <th className="pb-3 font-medium">{t('hr')}</th>
+              <th className="pb-3 font-medium">
+                {locale === 'zh' ? '天气' : 'Weather'}
+              </th>
             </tr>
           </thead>
           <tbody>
             {!pageData.length && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="py-10 text-center text-[var(--color-muted)]"
                 >
                   {locale === 'zh'
@@ -208,65 +212,100 @@ export function ActivityLog({
                 </td>
               </tr>
             )}
-            {pageData.map((a) => (
-              <tr
-                key={a.run_id}
-                tabIndex={onSelectActivity ? 0 : undefined}
-                aria-selected={selectedActivity?.run_id === a.run_id}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onSelectActivity?.(
-                      selectedActivity?.run_id === a.run_id ? null : a
-                    );
-                  }
-                }}
-                onClick={() =>
-                  onSelectActivity?.(
-                    selectedActivity?.run_id === a.run_id ? null : a
-                  )
-                }
-                className={`cursor-pointer border-b border-[var(--color-border)]/30 transition-colors ${
-                  selectedActivity?.run_id === a.run_id
-                    ? 'border-l-2 border-l-[var(--color-accent)] bg-[var(--color-accent)]/10'
-                    : 'hover:bg-[var(--color-bg)]'
-                }`}
-              >
-                <td className="py-3 text-[var(--color-muted)]">
-                  {a.start_date_local.slice(0, 16).replace('T', ' ')}
-                </td>
-                <td className="py-3">
-                  <span className="text-[var(--color-muted)]">
-                    {typeIcon(a.type)} {a.type}
-                  </span>
-                </td>
-                <td className="py-3">{a.name || t('run')}</td>
-                <td className="py-3 font-mono font-medium">
-                  {a.distance > 0 ? (
-                    <>
-                      {(a.distance / 1000).toFixed(1)}
-                      <span className="ml-1 text-xs font-normal text-[var(--color-muted)]">
-                        km
+            {pageData.map((a) => {
+              const weather = weatherForRun(a.run_id);
+              const isSelected = selectedActivity?.run_id === a.run_id;
+              return (
+                <Fragment key={a.run_id}>
+                  <tr
+                    tabIndex={onSelectActivity ? 0 : undefined}
+                    aria-selected={selectedActivity?.run_id === a.run_id}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onSelectActivity?.(
+                          selectedActivity?.run_id === a.run_id ? null : a
+                        );
+                      }
+                    }}
+                    onClick={() =>
+                      onSelectActivity?.(
+                        selectedActivity?.run_id === a.run_id ? null : a
+                      )
+                    }
+                    className={`cursor-pointer border-b border-[var(--color-border)]/30 transition-colors ${
+                      selectedActivity?.run_id === a.run_id
+                        ? 'border-l-2 border-l-[var(--color-accent)] bg-[var(--color-accent)]/10'
+                        : 'hover:bg-[var(--color-bg)]'
+                    }`}
+                  >
+                    <td className="py-3 text-[var(--color-muted)]">
+                      {a.start_date_local.slice(0, 16).replace('T', ' ')}
+                    </td>
+                    <td className="py-3">
+                      <span className="text-[var(--color-muted)]">
+                        {typeIcon(a.type)} {a.type}
                       </span>
-                    </>
-                  ) : (
-                    // No-distance sports (e.g. strength): show duration
-                    <span className="font-normal text-[var(--color-muted)]">
+                    </td>
+                    <td className="py-3">{a.name || t('run')}</td>
+                    <td className="py-3 font-mono font-medium">
+                      {a.distance > 0 ? (
+                        <>
+                          {(a.distance / 1000).toFixed(1)}
+                          <span className="ml-1 text-xs font-normal text-[var(--color-muted)]">
+                            km
+                          </span>
+                        </>
+                      ) : (
+                        // No-distance sports (e.g. strength): show duration
+                        <span className="font-normal text-[var(--color-muted)]">
+                          {formatDuration(a.moving_time)}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 text-[var(--color-muted)]">
                       {formatDuration(a.moving_time)}
-                    </span>
+                    </td>
+                    <td className="py-3 text-[var(--color-muted)]">
+                      {formatPaceWithUnit(a.type, a.average_speed)}
+                    </td>
+                    <td className="py-3 text-[var(--color-muted)]">
+                      {a.average_heartrate
+                        ? Math.round(a.average_heartrate)
+                        : '--'}
+                    </td>
+                    <td className="py-3 whitespace-nowrap text-[var(--color-muted)]">
+                      {weather
+                        ? `${weatherIcon(weather.weather_code)} ${Math.round(weather.temperature)}°C 风${Math.round(weather.wind_speed)}km/h`
+                        : ''}
+                    </td>
+                  </tr>
+                  {isSelected && weather && (
+                    <tr className="border-b border-[var(--color-border)]/30 bg-[var(--color-accent)]/5">
+                      <td
+                        colSpan={8}
+                        className="px-2 py-3 text-sm text-[var(--color-muted)]"
+                      >
+                        {weatherIcon(weather.weather_code)}{' '}
+                        {weather.description}
+                        {' · '}
+                        {locale === 'zh' ? '温度' : 'Temp'}{' '}
+                        {weather.temperature.toFixed(1)}°C
+                        {' · '}
+                        {locale === 'zh' ? '体感' : 'Feels like'}{' '}
+                        {weather.apparent_temperature.toFixed(1)}°C
+                        {' · '}
+                        {weather.wind_direction_text}{' '}
+                        {weather.wind_speed.toFixed(1)} km/h
+                        {' · '}
+                        {locale === 'zh' ? '湿度' : 'Humidity'}{' '}
+                        {weather.humidity}%
+                      </td>
+                    </tr>
                   )}
-                </td>
-                <td className="py-3 text-[var(--color-muted)]">
-                  {formatDuration(a.moving_time)}
-                </td>
-                <td className="py-3 text-[var(--color-muted)]">
-                  {formatPaceWithUnit(a.type, a.average_speed)}
-                </td>
-                <td className="py-3 text-[var(--color-muted)]">
-                  {a.average_heartrate ? Math.round(a.average_heartrate) : '--'}
-                </td>
-              </tr>
-            ))}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
