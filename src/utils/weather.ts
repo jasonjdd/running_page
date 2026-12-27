@@ -1,3 +1,5 @@
+// Weather recorded at each run's start, backfilled from Open-Meteo
+// by run_page/weather_sync.py and keyed by run_id.
 import weatherData from '@/static/weather.json';
 
 export interface ActivityWeather {
