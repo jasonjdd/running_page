@@ -8,6 +8,7 @@ import {
   formatDistance,
   parseMovingTime,
   formatPace,
+  useTracksMerged,
 } from '../hooks/useActivities';
 import { useLocale } from '../hooks/useLocale';
 
@@ -129,14 +130,20 @@ function getColor(a: Activity): string {
 }
 
 export function TracksPage({
-  activities,
+  activities: liteActivities,
   onBack,
   dark,
   onSelectActivity,
 }: TracksPageProps) {
   const { locale } = useLocale();
-  const allYears = useMemo(() => getAvailableYears(activities), [activities]);
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
+  // Only fetch the selected year's tracks file (null = all years).
+  const trackYears = useMemo(
+    () => (selectedYear === null ? undefined : [String(selectedYear)]),
+    [selectedYear]
+  );
+  const activities = useTracksMerged(liteActivities, trackYears);
+  const allYears = useMemo(() => getAvailableYears(activities), [activities]);
   const [sportFilter, setSportFilter] = useState<SportType | null>(null);
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
     null

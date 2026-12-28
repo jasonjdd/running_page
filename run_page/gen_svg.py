@@ -34,6 +34,17 @@ def main():
     except Exception as error:
         print(f"weather sync skipped: {error}")
 
+    # Regenerate the lite/tracks split the homepage loads, so activities
+    # synced by any script (not only make_activities_file) show up in the
+    # latest list the same day. Local and deterministic; still wrapped so
+    # a split failure can never break the poster generation.
+    try:
+        from split_activities import split_activities
+
+        split_activities()
+    except Exception as error:
+        print(f"activities split skipped: {error}")
+
     p = poster.Poster()
     drawers = {
         "grid": grid_drawer.GridDrawer(p),

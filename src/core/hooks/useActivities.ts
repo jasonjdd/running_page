@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Activity, SportFilter } from '../types';
 
 // Canonical province extraction — handles all 3 location_country formats,
@@ -206,8 +206,25 @@ export function getAvailableYears(activities: Activity[]): number[] {
   return Array.from(years).sort((a, b) => b - a);
 }
 
-// Async data loading (fetch-based, compatible with Suspense)
-import activitiesUrl from '@/static/activities.json?url';
+// Async data loading (fetch-based, compatible with Suspense).
+// Homepage loads the lite metadata file only; GPS polylines live in
+// per-year tracks-YYYY.json files and are lazy-loaded by useTracksMerged
+// for the year(s) actually viewed. All files are regenerated on every
+// data sync (run_page/split_activities.py), so new activities show up
+// on the homepage the same day and land in their year's tracks file.
+import activitiesUrl from '@/static/activities-lite.json?url';
+
+const trackFileUrls = import.meta.glob<string>('@/static/tracks-*.json', {
+  query: '?url',
+  import: 'default',
+  eager: true,
+});
+
+const tracksUrlByYear: Record<string, string> = {};
+for (const [path, url] of Object.entries(trackFileUrls)) {
+  const match = path.match(/tracks-(\d{4})\.json$/);
+  if (match) tracksUrlByYear[match[1]] = url;
+}
 
 let activityDataCache: Activity[] | null = null;
 let activityDataError: unknown = null;
@@ -242,4 +259,117 @@ export function resetActivityData() {
   activityDataCache = null;
   activityDataError = null;
   activityDataPromise = null;
+}
+
+// Lazy GPS tracks (run_id -> encoded polyline), fetched per year on demand.
+const tracksCacheByYear = new Map<string, Record<string, string>>();
+const tracksPromiseByYear = new Map<string, Promise<Record<string, string>>>();
+
+export const loadTracksForYear = (
+  year: string
+): Promise<Record<string, string>> => {
+  const cached = tracksCacheByYear.get(year);
+  if (cached) return Promise.resolve(cached);
+  const url = tracksUrlByYear[year];
+  if (!url) return Promise.resolve({});
+  let promise = tracksPromiseByYear.get(year);
+  if (!promise) {
+    promise = fetch(url)
+      .then((response) => {
+        if (!response.ok)
+          throw new Error(`Failed to load tracks ${year}: ${response.status}`);
+        return response.json() as Promise<Record<string, string>>;
+      })
+      .then((data) => {
+        tracksCacheByYear.set(year, data);
+        return data;
+      })
+      .catch((error: unknown) => {
+        tracksPromiseByYear.delete(year);
+        throw error;
+      });
+    tracksPromiseByYear.set(year, promise);
+  }
+  return promise;
+};
+
+/** Load and merge the tracks files for the given years (all years if omitted). */
+export const loadTracks = async (
+  years?: string[]
+): Promise<Record<string, string>> => {
+  const wanted = years ?? Object.keys(tracksUrlByYear);
+  const parts = await Promise.all(
+    wanted.map((year) => loadTracksForYear(year).catch(() => ({})))
+  );
+  return Object.assign({}, ...parts);
+};
+
+export function mergeTracks(
+  activities: Activity[],
+  tracks: Record<string, string>
+): Activity[] {
+  return activities.map((activity) => {
+    const polyline = tracks[String(activity.run_id)];
+    return polyline && !activity.summary_polyline
+      ? { ...activity, summary_polyline: polyline }
+      : activity;
+  });
+}
+
+function yearsOf(activities: Activity[]): string[] {
+  return [
+    ...new Set(
+      activities
+        .filter((a) => a.has_track)
+        .map((a) => a.start_date_local.slice(0, 4))
+    ),
+  ].sort();
+}
+
+/**
+ * Returns activities with summary_polyline filled in once the relevant
+ * per-year tracks files arrive. `years` limits loading to those years
+ * (e.g. the selected year); by default the years present in `activities`
+ * are loaded. Before arrival (or on fetch failure) returns the lite
+ * activities unchanged so the rest of the page keeps working.
+ */
+export function useTracksMerged(
+  activities: Activity[],
+  years?: string[]
+): Activity[] {
+  const wantedYears = useMemo(
+    () => years ?? yearsOf(activities),
+    [activities, years]
+  );
+  const yearsKey = wantedYears.join(',');
+  const [loadedTracks, setLoadedTracks] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const missing = (yearsKey ? yearsKey.split(',') : []).filter(
+      (year) => !tracksCacheByYear.has(year)
+    );
+    if (!missing.length) return;
+    loadTracks(missing)
+      .then((data) => {
+        if (!cancelled) setLoadedTracks((prev) => ({ ...prev, ...data }));
+      })
+      .catch(() => {
+        /* routes simply stay empty; metadata views are unaffected */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [yearsKey]);
+  // Merge from the per-year cache directly so a year loaded by another
+  // hook instance (or a changed selection) is picked up immediately.
+  const tracks = useMemo(
+    () =>
+      Object.assign(
+        {},
+        ...wantedYears.map((year) => tracksCacheByYear.get(year) ?? {}),
+        loadedTracks
+      ),
+    [wantedYears, loadedTracks]
+  );
+  return useMemo(() => mergeTracks(activities, tracks), [activities, tracks]);
 }

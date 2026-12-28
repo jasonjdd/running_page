@@ -27,7 +27,13 @@ import { ProfileCard } from '@/components/ProfileCard';
 import { WeeklyMonthlyStats } from '@/components/WeeklyMonthlyStats';
 import { PersonalBest } from '@/components/PersonalBest';
 import { ChinaMap } from '@/components/ChinaMap';
-import { FootprintMap } from '@/components/FootprintMap';
+
+// Lazy: pulls in mapbox-gl, only needed when the footprint tab is opened.
+const FootprintMap = lazy(() =>
+  import('@/components/FootprintMap').then((module) => ({
+    default: module.FootprintMap,
+  }))
+);
 
 const TracksPage = lazy(() =>
   import('@/components/TracksPage').then((module) => ({
@@ -229,7 +235,18 @@ function Dashboard() {
                       onSelectActivity={selectActivity}
                     />
                   ) : (
-                    <FootprintMap activities={activities} />
+                    <Suspense
+                      fallback={
+                        <div
+                          className="flex min-h-[420px] items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] text-sm text-[var(--color-muted)]"
+                          role="status"
+                        >
+                          {t('loading')}
+                        </div>
+                      }
+                    >
+                      <FootprintMap activities={activities} />
+                    </Suspense>
                   )}
                 </div>
                 <ActivityLog

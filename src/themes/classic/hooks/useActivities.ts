@@ -1,7 +1,13 @@
 import { useMemo } from 'react';
 import type { Activity } from '../utils/utils';
 import { locationForRun, titleForRun } from '../utils/utils';
-import activitiesUrl from '@/static/activities.json?url';
+import activitiesUrl from '@/static/activities-lite.json?url';
+
+const trackFileUrls = import.meta.glob<string>('@/static/tracks-*.json', {
+  query: '?url',
+  import: 'default',
+  eager: true,
+});
 import { COUNTRY_STANDARDIZATION } from '../static/city';
 
 interface ProcessedActivities {
@@ -27,14 +33,36 @@ let activityDataCache: Activity[] | null = null;
 let activityDataError: unknown = null;
 let activityDataPromise: Promise<Activity[]> | null = null;
 
+// Classic theme draws routes on its homepage, so it merges every year's
+// tracks file eagerly; the dashboard theme loads metadata only.
 const loadActivityData = () => {
-  activityDataPromise ??= fetch(activitiesUrl)
-    .then((response) => {
+  activityDataPromise ??= Promise.all([
+    fetch(activitiesUrl).then((response) => {
       if (!response.ok) {
         throw new Error(`Failed to load activities: ${response.status}`);
       }
       return response.json() as Promise<Activity[]>;
-    })
+    }),
+    Promise.all(
+      Object.values(trackFileUrls).map((url) =>
+        fetch(url)
+          .then((response) =>
+            response.ok
+              ? (response.json() as Promise<Record<string, string>>)
+              : {}
+          )
+          .catch(() => ({}) as Record<string, string>)
+      )
+    ).then((parts) => Object.assign({}, ...parts)),
+  ])
+    .then(([activities, tracks]) =>
+      activities.map((activity) => {
+        const polyline = tracks[String(activity.run_id)];
+        return polyline && !activity.summary_polyline
+          ? { ...activity, summary_polyline: polyline }
+          : activity;
+      })
+    )
     .then((activityData) => {
       activityDataCache = activityData;
       return activityData;

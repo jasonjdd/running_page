@@ -6,6 +6,7 @@ import type { Activity } from '../types';
 import { hasRoute, routeForActivity } from '../core/routeFallback';
 import { MAPBOX_TOKEN } from '../config';
 import { useLocale } from '../hooks/useLocale';
+import { useTracksMerged } from '../hooks/useActivities';
 import './RouteMap.css';
 
 export interface RouteMapProps {
@@ -26,12 +27,49 @@ const routeCache = new WeakMap<
 >();
 
 export function RouteMapCanvas({
-  activities,
-  allActivities = activities,
-  selectedActivity,
+  activities: liteActivities,
+  allActivities: liteAllActivities = liteActivities,
+  selectedActivity: liteSelectedActivity,
   dark,
   onClearSelection,
 }: RouteMapProps) {
+  // GPS polylines are lazy-loaded per year; routes appear once the
+  // relevant tracks-YYYY.json arrives. The selected activity only needs
+  // its own year's file, not every year in allActivities.
+  const activities = useTracksMerged(liteActivities);
+  const selectedList = useMemo(
+    () => (liteSelectedActivity ? [liteSelectedActivity] : []),
+    [liteSelectedActivity]
+  );
+  const [mergedSelected] = useTracksMerged(selectedList);
+  // Fallback route (selected activity has no GPS): only the latest prior
+  // tracked activity is needed, so load just its year's file too.
+  const fallbackCandidate = useMemo(() => {
+    if (!liteSelectedActivity || liteSelectedActivity.has_track) return null;
+    let latest: Activity | null = null;
+    for (const activity of liteAllActivities) {
+      if (
+        activity.has_track &&
+        activity.start_date_local < liteSelectedActivity.start_date_local &&
+        (!latest || activity.start_date_local > latest.start_date_local)
+      ) {
+        latest = activity;
+      }
+    }
+    return latest;
+  }, [liteSelectedActivity, liteAllActivities]);
+  const fallbackList = useMemo(
+    () => (fallbackCandidate ? [fallbackCandidate] : []),
+    [fallbackCandidate]
+  );
+  const [mergedFallback] = useTracksMerged(fallbackList);
+  const allActivities = useMemo(
+    () => (mergedFallback ? [mergedFallback] : []),
+    [mergedFallback]
+  );
+  const selectedActivity = liteSelectedActivity
+    ? (mergedSelected ?? liteSelectedActivity)
+    : liteSelectedActivity;
   const { locale } = useLocale();
   const zh = locale === 'zh';
   const panelRef = useRef<HTMLElement>(null);

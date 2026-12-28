@@ -4,6 +4,7 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 import * as polyline from '@mapbox/polyline';
 import type { Activity } from '../types';
 import { useLocale } from '../hooks/useLocale';
+import { useTracksMerged } from '../hooks/useActivities';
 import { useTheme } from '../hooks/useTheme';
 import { chinaCities } from '../static/city';
 import {
@@ -68,7 +69,7 @@ function centroid(a: Activity): [number, number] | null {
 }
 
 export const FootprintMap = memo(function FootprintMap({
-  activities,
+  activities: liteActivities,
 }: {
   activities: Activity[];
 }) {
@@ -76,6 +77,12 @@ export const FootprintMap = memo(function FootprintMap({
   const { dark } = useTheme();
   const zh = locale === 'zh';
   const [year, setYear] = useState<string>(String(new Date().getFullYear()));
+  // Only fetch the selected year's tracks file ('all' loads every year).
+  const trackYears = useMemo(
+    () => (year === 'all' ? undefined : [year]),
+    [year]
+  );
+  const activities = useTracksMerged(liteActivities, trackYears);
   const [selected, setSelected] = useState<number | null>(null);
   const [selectedMerged, setSelectedMerged] = useState<string | null>(null);
 

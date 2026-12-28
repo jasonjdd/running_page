@@ -9,6 +9,9 @@ export interface Activity {
   start_date_local: string;
   location_country: string | null;
   summary_polyline: string | null;
+  // Present in activities-lite.json: true when a substantial GPS track
+  // exists in a tracks-YYYY.json (polyline itself is lazy-loaded on demand).
+  has_track?: boolean;
   average_heartrate: number | null;
   average_speed: number; // m/s
   elevation_gain: number | null;

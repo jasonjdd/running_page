@@ -18,6 +18,8 @@ FOLDER_DICT = {
 }
 SQL_FILE = os.path.join(parent, "run_page", "data.db")
 JSON_FILE = os.path.join(parent, "src", "static", "activities.json")
+JSON_LITE_FILE = os.path.join(parent, "src", "static", "activities-lite.json")
+JSON_TRACKS_DIR = os.path.join(parent, "src", "static")
 SYNCED_FILE = os.path.join(parent, "imported.json")
 
 

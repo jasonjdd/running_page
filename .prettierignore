@@ -6,3 +6,5 @@ pnpm-lock.yaml
 synced_activity.json
 imported.json
 src/static/weather.json
+src/static/activities-lite.json
+src/static/tracks-*.json

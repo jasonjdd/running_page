@@ -59,6 +59,9 @@ def make_activities_file(
     activities_list = generator.load()
     with open(json_file, "w") as f:
         json.dump(activities_list, f, indent=0)
+    from split_activities import split_activities
+
+    split_activities(json_file)
 
 
 def make_activities_file_only(sql_file, data_dir, json_file, file_suffix="gpx"):
@@ -67,6 +70,9 @@ def make_activities_file_only(sql_file, data_dir, json_file, file_suffix="gpx"):
     activities_list = generator.loadForMapping()
     with open(json_file, "w") as f:
         json.dump(activities_list, f, indent=0)
+    from split_activities import split_activities
+
+    split_activities(json_file)
 
 
 def make_strava_client(client_id, client_secret, refresh_token):

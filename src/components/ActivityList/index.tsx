@@ -9,7 +9,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { useNavigate } from 'react-router-dom';
-import activities from '@/static/activities.json';
+import activities from '@/static/activities-lite.json';
 import styles from './style.module.css';
 import { ACTIVITY_TOTAL } from '@/utils/const';
 import { totalStat } from '@assets/index';
