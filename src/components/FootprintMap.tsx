@@ -276,13 +276,7 @@ export const FootprintMap = memo(function FootprintMap({
     for (const id of LAYERS) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
-    for (const id of [
-      'fp-cities',
-      'fp-route',
-      'fp-traveler',
-      'fp-pulse',
-      'fp-tracks',
-    ]) {
+    for (const id of ['fp-anim', 'fp-tracks']) {
       if (map.getSource(id)) map.removeSource(id);
     }
     if (!cities.length) return;
@@ -302,6 +296,7 @@ export const FootprintMap = memo(function FootprintMap({
     const featureOf = (c: Cum, scale = 1) => ({
       type: 'Feature' as const,
       properties: {
+        kind: 'city',
         city: c.city,
         count: c.count,
         radius: radiusFor(c.count) * scale,
@@ -314,15 +309,43 @@ export const FootprintMap = memo(function FootprintMap({
       features: [] as never[],
     };
 
-    map.addSource('fp-cities', { type: 'geojson', data: emptyFC });
-    map.addSource('fp-pulse', { type: 'geojson', data: emptyFC });
-    map.addSource('fp-traveler', { type: 'geojson', data: emptyFC });
+    // ONE GeoJSON source for route + traveller + pulse + city circles.
+    // Separate sources are tiled asynchronously by Mapbox workers and
+    // render at different animation instants (line ahead of the dot,
+    // circles seconds behind); a single source updates atomically, so
+    // every rendered frame is one consistent tick.
+    map.addSource('fp-anim', { type: 'geojson', data: emptyFC });
 
-    const addCityLayers = () => {
+    const addAnimLayers = () => {
+      map.addLayer({
+        id: 'fp-route-casing',
+        type: 'line',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'route'],
+        paint: {
+          'line-color': dark ? '#000000' : '#ffffff',
+          'line-opacity': 0.55,
+          'line-width': 5,
+        },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      });
+      map.addLayer({
+        id: 'fp-route',
+        type: 'line',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'route'],
+        paint: {
+          'line-color': '#e8590c',
+          'line-opacity': 0.95,
+          'line-width': 3,
+        },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      });
       map.addLayer({
         id: 'fp-pulse',
         type: 'circle',
-        source: 'fp-pulse',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'pulse'],
         paint: {
           'circle-radius': ['get', 'radius'],
           'circle-color': 'rgba(232,89,12,0)',
@@ -334,7 +357,8 @@ export const FootprintMap = memo(function FootprintMap({
       map.addLayer({
         id: 'fp-circles',
         type: 'circle',
-        source: 'fp-cities',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'city'],
         paint: {
           'circle-radius': ['get', 'radius'],
           'circle-color': 'rgba(20,80,110,0.16)',
@@ -347,7 +371,8 @@ export const FootprintMap = memo(function FootprintMap({
       map.addLayer({
         id: 'fp-count',
         type: 'symbol',
-        source: 'fp-cities',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'city'],
         layout: {
           'text-field': ['to-string', ['get', 'count']],
           'text-font': ['Open Sans Bold'],
@@ -364,7 +389,8 @@ export const FootprintMap = memo(function FootprintMap({
       map.addLayer({
         id: 'fp-label',
         type: 'symbol',
-        source: 'fp-cities',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'city'],
         layout: {
           'text-field': ['get', 'label'],
           'text-font': ['Noto Sans CJK JP Regular'],
@@ -385,7 +411,8 @@ export const FootprintMap = memo(function FootprintMap({
       map.addLayer({
         id: 'fp-traveler',
         type: 'circle',
-        source: 'fp-traveler',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'traveler'],
         paint: {
           'circle-radius': ['get', 'radius'],
           'circle-color': 'rgba(232,89,12,0.85)',
@@ -414,14 +441,52 @@ export const FootprintMap = memo(function FootprintMap({
       cancelAnimationFrame(rafRef.current);
       map.off('click', onCityClick);
     };
-    const citiesSource = map.getSource('fp-cities') as mapboxgl.GeoJSONSource;
-    const setCities = (list: Cum[], scaleCity = '', scale = 1) =>
-      citiesSource.setData({
+    const animSource = map.getSource('fp-anim') as mapboxgl.GeoJSONSource;
+    type PointMark = {
+      coord: [number, number];
+      radius: number;
+      opacity: number;
+    } | null;
+    const setAnim = (state: {
+      coords?: [number, number][][];
+      traveler?: PointMark;
+      pulse?: PointMark;
+      cities?: Cum[];
+      scaleCity?: string;
+      scale?: number;
+    }) => {
+      const features: object[] = [];
+      if (state.coords?.length) {
+        features.push({
+          type: 'Feature',
+          properties: { kind: 'route' },
+          geometry: { type: 'MultiLineString', coordinates: state.coords },
+        });
+      }
+      for (const [kind, mark] of [
+        ['pulse', state.pulse],
+        ['traveler', state.traveler],
+      ] as const) {
+        if (mark) {
+          features.push({
+            type: 'Feature',
+            properties: { kind, radius: mark.radius, opacity: mark.opacity },
+            geometry: { type: 'Point', coordinates: mark.coord },
+          });
+        }
+      }
+      for (const c of state.cities ?? []) {
+        features.push(
+          featureOf(c, c.city === state.scaleCity ? (state.scale ?? 1) : 1)
+        );
+      }
+      animSource.setData({
         type: 'FeatureCollection',
-        features: list.map((c) =>
-          featureOf(c, c.city === scaleCity ? scale : 1)
-        ),
-      });
+        features,
+      } as Parameters<mapboxgl.GeoJSONSource['setData']>[0]);
+    };
+    const setCities = (list: Cum[], scaleCity = '', scale = 1) =>
+      setAnim({ cities: list, scaleCity, scale });
 
     if (selectedCity) {
       finishedForRef.current = cities;
@@ -475,7 +540,7 @@ export const FootprintMap = memo(function FootprintMap({
         },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
-      addCityLayers();
+      addAnimLayers();
       setCities(merged);
       if (!bounds.isEmpty()) {
         // Centre explicitly on the track bounds centre. fitBounds alone
@@ -531,7 +596,7 @@ export const FootprintMap = memo(function FootprintMap({
         (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * my + t * t * y2,
       ];
       const pts: [number, number][] = [];
-      for (let t = 0; t <= 1.0001; t += 0.02) pts.push(at(Math.min(1, t)));
+      for (let t = 0; t <= 1.0001; t += 0.04) pts.push(at(Math.min(1, t)));
       const dest = cities[i].city;
       const before = cumCount.get(dest) ?? 0;
       legs.push({
@@ -546,35 +611,7 @@ export const FootprintMap = memo(function FootprintMap({
       seen.add(dest);
       cumCount.set(dest, before + cities[i].count);
     }
-    const routeData = (coords: [number, number][][]) => ({
-      type: 'Feature' as const,
-      properties: {},
-      geometry: { type: 'MultiLineString' as const, coordinates: coords },
-    });
-    map.addSource('fp-route', { type: 'geojson', data: routeData([]) });
-    map.addLayer({
-      id: 'fp-route-casing',
-      type: 'line',
-      source: 'fp-route',
-      paint: {
-        'line-color': dark ? '#000000' : '#ffffff',
-        'line-opacity': 0.55,
-        'line-width': 5,
-      },
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-    });
-    map.addLayer({
-      id: 'fp-route',
-      type: 'line',
-      source: 'fp-route',
-      paint: {
-        'line-color': '#e8590c',
-        'line-opacity': 0.95,
-        'line-width': 3,
-      },
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-    });
-    addCityLayers();
+    addAnimLayers();
 
     const bounds = new mapboxgl.LngLatBounds();
     merged.forEach((c) => bounds.extend([c.lng, c.lat]));
@@ -606,31 +643,8 @@ export const FootprintMap = memo(function FootprintMap({
       }
     }
 
-    const routeSource = map.getSource('fp-route') as mapboxgl.GeoJSONSource;
-    const travelerSource = map.getSource(
-      'fp-traveler'
-    ) as mapboxgl.GeoJSONSource;
-    const pulseSource = map.getSource('fp-pulse') as mapboxgl.GeoJSONSource;
-    const pointData = (
-      coord: [number, number] | null,
-      radius: number,
-      opacity: number
-    ) => ({
-      type: 'FeatureCollection' as const,
-      features: coord
-        ? [
-            {
-              type: 'Feature' as const,
-              properties: { radius, opacity },
-              geometry: { type: 'Point' as const, coordinates: coord },
-            },
-          ]
-        : [],
-    });
-
     if (reduced || !legs.length || finishedForRef.current === cities) {
-      routeSource.setData(routeData(legs.map((l) => l.pts)));
-      setCities(merged);
+      setAnim({ coords: legs.map((l) => l.pts), cities: merged });
       finishedForRef.current = cities;
       return cleanup;
     }
@@ -677,9 +691,17 @@ export const FootprintMap = memo(function FootprintMap({
     const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
     const start = performance.now();
 
+    let lastDraw = 0;
     const tick = (now: number) => {
       if (gen !== animGenRef.current) return; // superseded: stop dead
       const elapsed = now - start;
+      // Cap source updates at ~30fps: flooding the GeoJSON worker at
+      // 60fps makes rendered frames lag the clock unevenly.
+      if (elapsed < totalMs && now - lastDraw < 33) {
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      lastDraw = now;
       // Process every transition up to now (frame drops included).
       for (let i = 0; i < legs.length; i++) {
         const legStart = initialMs + i * segMs;
@@ -702,16 +724,16 @@ export const FootprintMap = memo(function FootprintMap({
       if (elapsed < initialMs) {
         const t = elapsed / initialMs;
         const c0 = shown[0];
-        setCities(shown, c0.city, 1 + 0.18 * Math.sin((Math.PI / 2) * t));
-        pulseSource.setData(
-          pointData(
-            [c0.lng, c0.lat],
-            radiusFor(c0.count) * (0.7 + 1.6 * t),
-            0.9 * (1 - t)
-          )
-        );
-        travelerSource.setData(pointData(null, 0, 0));
-        routeSource.setData(routeData([]));
+        setAnim({
+          cities: shown,
+          scaleCity: c0.city,
+          scale: 1 + 0.18 * Math.sin((Math.PI / 2) * t),
+          pulse: {
+            coord: [c0.lng, c0.lat],
+            radius: radiusFor(c0.count) * (0.7 + 1.6 * t),
+            opacity: 0.9 * (1 - t),
+          },
+        });
         rafRef.current = requestAnimationFrame(tick);
         return;
       }
@@ -730,28 +752,39 @@ export const FootprintMap = memo(function FootprintMap({
       };
 
       if (legElapsed < drawMs) {
-        // Drawing: single line grows, traveller ball rides its head.
+        // Drawing: line head and traveller ball are the same point in
+        // the same atomic update; the line can never run ahead.
         const t = legElapsed / drawMs;
         const headT = (leg.revisit ? leg.tEdge : 1) * t;
         coords.push(partial(headT));
-        routeSource.setData(routeData(coords));
-        travelerSource.setData(pointData(leg.at(headT), 7, 0.9));
         if (!leg.revisit && arrivedFlag[idx]) {
-          // Head touched the circle edge: circle is already shown and
-          // grows with the pulse while the line completes to centre.
+          // Head touched the circle edge: circle + count + label are
+          // already shown in this same frame, growing with the pulse
+          // while the line completes to the centre.
           const p = Math.min(
             1,
             (legElapsed - drawMs * leg.tEdge) /
               Math.max(1, drawMs * (1 - leg.tEdge))
           );
           const r = radiusFor(leg.countAfter);
-          pulseSource.setData(
-            pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * p), 0.9 * (1 - p))
-          );
-          setCities(shown, leg.dest, 1 + 0.18 * Math.sin((Math.PI / 2) * p));
+          setAnim({
+            coords,
+            traveler: { coord: leg.at(headT), radius: 7, opacity: 0.9 },
+            pulse: {
+              coord: [dest.lng, dest.lat],
+              radius: r * (0.7 + 1.6 * p),
+              opacity: 0.9 * (1 - p),
+            },
+            cities: shown,
+            scaleCity: leg.dest,
+            scale: 1 + 0.18 * Math.sin((Math.PI / 2) * p),
+          });
         } else {
-          pulseSource.setData(pointData(null, 0, 0));
-          setCities(shown);
+          setAnim({
+            coords,
+            traveler: { coord: leg.at(headT), radius: 7, opacity: 0.9 },
+            cities: shown,
+          });
         }
       } else if (elapsed < totalMs) {
         // Arrival: fuse with the existing circle (revisit) or pop in
@@ -760,41 +793,46 @@ export const FootprintMap = memo(function FootprintMap({
         if (leg.revisit) {
           const headT = leg.tEdge + (1 - leg.tEdge) * easeOut(t);
           coords.push(partial(headT));
-          routeSource.setData(routeData(coords));
           const rAfter = radiusFor(leg.countAfter);
-          travelerSource.setData(
-            pointData(
-              leg.at(headT),
-              7 + (rAfter - 7) * easeOut(t),
-              0.9 * (1 - t)
-            )
-          );
-          pulseSource.setData(
-            pointData(
-              [dest.lng, dest.lat],
-              rAfter * (0.8 + 1.3 * t),
-              0.7 * (1 - t)
-            )
-          );
-          setCities(shown, leg.dest, 1 + 0.3 * Math.sin(Math.PI * t));
+          setAnim({
+            coords,
+            traveler: {
+              coord: leg.at(headT),
+              radius: 7 + (rAfter - 7) * easeOut(t),
+              opacity: 0.9 * (1 - t),
+            },
+            pulse: {
+              coord: [dest.lng, dest.lat],
+              radius: rAfter * (0.8 + 1.3 * t),
+              opacity: 0.7 * (1 - t),
+            },
+            cities: shown,
+            scaleCity: leg.dest,
+            scale: 1 + 0.3 * Math.sin(Math.PI * t),
+          });
         } else {
           coords.push(leg.pts);
-          routeSource.setData(routeData(coords));
-          travelerSource.setData(
-            pointData([dest.lng, dest.lat], 7 * (1 - t), 0.9 * (1 - t))
-          );
           const r = radiusFor(leg.countAfter);
-          pulseSource.setData(
-            pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * t), 0.9 * (1 - t))
-          );
-          setCities(shown, leg.dest, 1.18 - 0.18 * easeOut(t));
+          setAnim({
+            coords,
+            traveler: {
+              coord: [dest.lng, dest.lat],
+              radius: 7 * (1 - t),
+              opacity: 0.9 * (1 - t),
+            },
+            pulse: {
+              coord: [dest.lng, dest.lat],
+              radius: r * (0.7 + 1.6 * t),
+              opacity: 0.9 * (1 - t),
+            },
+            cities: shown,
+            scaleCity: leg.dest,
+            scale: 1.18 - 0.18 * easeOut(t),
+          });
         }
       } else {
         // Finished: full route, final totals, no traveller/pulse.
-        routeSource.setData(routeData(legs.map((l) => l.pts)));
-        travelerSource.setData(pointData(null, 0, 0));
-        pulseSource.setData(pointData(null, 0, 0));
-        setCities(merged);
+        setAnim({ coords: legs.map((l) => l.pts), cities: merged });
         finishedForRef.current = cities;
         return;
       }
