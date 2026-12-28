@@ -584,15 +584,18 @@ export const FootprintMap = memo(function FootprintMap({
       });
       overviewZoomRef.current = map.getZoom();
     }
-    // For revisits the drawn line stops at the existing circle's edge;
-    // the traveller ball then rolls in and fuses with it.
+    // tEdge is where the line head first touches the destination
+    // circle's edge. For revisits the drawn line stops there and the
+    // traveller ball rolls in and fuses; for first visits the circle
+    // pops in at that same moment instead of waiting for the head to
+    // reach the city centre, which read as a lag on short legs.
     for (const leg of legs) {
-      if (!leg.revisit) continue;
       const dest = centre.get(leg.dest)!;
       const cPx = map.project([dest.lng, dest.lat]);
-      const touch = radiusFor(leg.countBefore) + 7;
-      leg.tEdge = 0.55;
-      for (let t = 0.55; t <= 1; t += 0.01) {
+      const touch =
+        radiusFor(leg.revisit ? leg.countBefore : leg.countAfter) + 7;
+      leg.tEdge = 1;
+      for (let t = leg.revisit ? 0.55 : 0.1; t <= 1; t += 0.01) {
         const p = map.project(leg.at(t));
         if (Math.hypot(p.x - cPx.x, p.y - cPx.y) <= touch) {
           leg.tEdge = t;
@@ -669,7 +672,10 @@ export const FootprintMap = memo(function FootprintMap({
       // Process every transition up to now (frame drops included).
       for (let i = 0; i < legs.length; i++) {
         const legStart = initialMs + i * segMs;
-        if (!arrivedFlag[i] && elapsed >= legStart + drawMs) {
+        if (
+          !arrivedFlag[i] &&
+          elapsed >= legStart + drawMs * (legs[i].revisit ? 1 : legs[i].tEdge)
+        ) {
           arrivedFlag[i] = true;
           if (!legs[i].revisit) arrive(cities[i + 1]);
         }
@@ -717,8 +723,23 @@ export const FootprintMap = memo(function FootprintMap({
         coords.push(partial(headT));
         routeSource.setData(routeData(coords));
         travelerSource.setData(pointData(leg.at(headT), 7, 0.9));
-        pulseSource.setData(pointData(null, 0, 0));
-        setCities(shown);
+        if (!leg.revisit && arrivedFlag[idx]) {
+          // Head touched the circle edge: circle is already shown and
+          // grows with the pulse while the line completes to centre.
+          const p = Math.min(
+            1,
+            (legElapsed - drawMs * leg.tEdge) /
+              Math.max(1, drawMs * (1 - leg.tEdge))
+          );
+          const r = radiusFor(leg.countAfter);
+          pulseSource.setData(
+            pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * p), 0.9 * (1 - p))
+          );
+          setCities(shown, leg.dest, 0.85 + 0.3 * Math.sin((Math.PI / 2) * p));
+        } else {
+          pulseSource.setData(pointData(null, 0, 0));
+          setCities(shown);
+        }
       } else if (elapsed < totalMs) {
         // Arrival: fuse with the existing circle (revisit) or pop in
         // with a pulse ring (first visit).
@@ -753,7 +774,7 @@ export const FootprintMap = memo(function FootprintMap({
           pulseSource.setData(
             pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * t), 0.9 * (1 - t))
           );
-          setCities(shown, leg.dest, 0.6 + 0.55 * Math.sin((Math.PI / 2) * t));
+          setCities(shown, leg.dest, 1.15 - 0.15 * easeOut(t));
         }
       } else {
         // Finished: full route, final totals, no traveller/pulse.
