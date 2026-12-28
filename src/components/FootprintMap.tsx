@@ -89,6 +89,9 @@ export const FootprintMap = memo(function FootprintMap({
   const activities = useTracksMerged(liteActivities, trackYears);
   const [selected, setSelected] = useState<number | null>(null);
   const [selectedMerged, setSelectedMerged] = useState<string | null>(null);
+  const [currentSeg, setCurrentSeg] = useState(0);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const currentSegRef = useRef(0);
 
   const runs = useMemo(
     () => activities.filter((a) => a.type === 'Run'),
@@ -178,6 +181,16 @@ export const FootprintMap = memo(function FootprintMap({
     }
     return [...map.values()];
   }, [cities]);
+  useEffect(() => {
+    const strip = stripRef.current;
+    const el = strip?.querySelector<HTMLElement>(`[data-seg="${currentSeg}"]`);
+    if (strip && el) {
+      strip.scrollTo({
+        left: el.offsetLeft - strip.clientWidth / 2 + el.clientWidth / 2,
+        behavior: 'smooth',
+      });
+    }
+  }, [currentSeg]);
   const selectedCity =
     selectedMerged !== null
       ? (merged.find((c) => c.city === selectedMerged) ?? null)
@@ -268,6 +281,7 @@ export const FootprintMap = memo(function FootprintMap({
     }
     cancelAnimationFrame(rafRef.current);
     const LAYERS = [
+      'fp-traveler-num',
       'fp-traveler',
       'fp-label',
       'fp-count',
@@ -289,7 +303,7 @@ export const FootprintMap = memo(function FootprintMap({
       '(prefers-reduced-motion: reduce)'
     ).matches;
     const radiusFor = (count: number) =>
-      Math.min(32, Math.max(12, 9 + Math.sqrt(count) * 1.5));
+      Math.min(19, Math.max(10, 9.5 + Math.sqrt(count) * 0.6));
     type Cum = {
       city: string;
       count: number;
@@ -320,6 +334,27 @@ export const FootprintMap = memo(function FootprintMap({
     // every rendered frame is one consistent tick.
     map.addSource('fp-anim', { type: 'geojson', data: emptyFC });
 
+    // White rounded-rect image stretched behind the label text
+    // (icon-text-fit) to give city labels the original author's
+    // pill look without HTML markers.
+    if (!map.hasImage('fp-pill')) {
+      const c = document.createElement('canvas');
+      c.width = 32;
+      c.height = 28;
+      const g = c.getContext('2d')!;
+      g.fillStyle = dark ? 'rgba(24,32,40,0.92)' : 'rgba(255,255,255,0.94)';
+      g.strokeStyle = dark ? 'rgba(255,255,255,0.25)' : 'rgba(20,80,110,0.25)';
+      g.beginPath();
+      g.roundRect(1, 1, 30, 26, 13);
+      g.fill();
+      g.stroke();
+      map.addImage('fp-pill', g.getImageData(0, 0, 32, 28), {
+        pixelRatio: 2,
+        stretchX: [[12, 20]],
+        stretchY: [[10, 18]],
+        content: [12, 8, 20, 20],
+      });
+    }
     const addAnimLayers = () => {
       map.addLayer({
         id: 'fp-route-casing',
@@ -328,8 +363,8 @@ export const FootprintMap = memo(function FootprintMap({
         filter: ['==', ['get', 'kind'], 'route'],
         paint: {
           'line-color': dark ? '#000000' : '#ffffff',
-          'line-opacity': 0.55,
-          'line-width': 5,
+          'line-opacity': 0.35,
+          'line-width': 3.6,
         },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
@@ -339,9 +374,9 @@ export const FootprintMap = memo(function FootprintMap({
         source: 'fp-anim',
         filter: ['==', ['get', 'kind'], 'route'],
         paint: {
-          'line-color': '#e8590c',
-          'line-opacity': 0.95,
-          'line-width': 3,
+          'line-color': dark ? '#7fb3d5' : '#1d5c85',
+          'line-opacity': 0.92,
+          'line-width': 1.8,
         },
         layout: { 'line-cap': 'round', 'line-join': 'round' },
       });
@@ -352,9 +387,9 @@ export const FootprintMap = memo(function FootprintMap({
         filter: ['==', ['get', 'kind'], 'pulse'],
         paint: {
           'circle-radius': ['get', 'radius'],
-          'circle-color': 'rgba(232,89,12,0)',
-          'circle-stroke-color': '#e8590c',
-          'circle-stroke-width': 2,
+          'circle-color': 'rgba(29,92,133,0)',
+          'circle-stroke-color': dark ? '#7fb3d5' : '#1d5c85',
+          'circle-stroke-width': 1.6,
           'circle-stroke-opacity': ['get', 'opacity'],
         },
       });
@@ -365,11 +400,11 @@ export const FootprintMap = memo(function FootprintMap({
         filter: ['==', ['get', 'kind'], 'city'],
         paint: {
           'circle-radius': ['get', 'radius'],
-          'circle-color': 'rgba(20,80,110,0.16)',
-          'circle-opacity': 1,
-          'circle-stroke-color': '#14506e',
-          'circle-stroke-width': 2.5,
-          'circle-stroke-opacity': 1,
+          'circle-color': dark ? '#2e7dab' : '#14506e',
+          'circle-opacity': 0.95,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.6,
+          'circle-stroke-opacity': 0.95,
         },
       });
       map.addLayer({
@@ -380,14 +415,14 @@ export const FootprintMap = memo(function FootprintMap({
         layout: {
           'text-field': ['to-string', ['get', 'count']],
           'text-font': ['Open Sans Bold'],
-          'text-size': 13,
+          'text-size': 11,
           'text-allow-overlap': true,
           'text-ignore-placement': true,
         },
         paint: {
-          'text-color': '#14506e',
-          'text-halo-color': 'rgba(255,255,255,0.9)',
-          'text-halo-width': 1.2,
+          'text-color': '#ffffff',
+          'text-halo-color': 'rgba(20,80,110,0.6)',
+          'text-halo-width': 0.6,
         },
       });
       map.addLayer({
@@ -398,18 +433,21 @@ export const FootprintMap = memo(function FootprintMap({
         layout: {
           'text-field': ['get', 'label'],
           'text-font': ['Noto Sans CJK JP Regular'],
-          'text-size': 12,
+          'text-size': 11.5,
           'text-anchor': 'left',
-          'text-offset': [1.6, 0],
+          'text-offset': [1.35, 0],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
+          'icon-image': 'fp-pill',
+          'icon-text-fit': 'both',
+          'icon-text-fit-padding': [1, 5, 1, 5],
+          'icon-anchor': 'left',
+          'icon-offset': [13, 0],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
         paint: {
-          'text-color': dark ? '#e8e8e8' : '#1a1a1a',
-          'text-halo-color': dark
-            ? 'rgba(0,0,0,0.85)'
-            : 'rgba(255,255,255,0.9)',
-          'text-halo-width': 1.4,
+          'text-color': dark ? '#e8e8e8' : '#17384d',
         },
       });
       map.addLayer({
@@ -419,12 +457,26 @@ export const FootprintMap = memo(function FootprintMap({
         filter: ['==', ['get', 'kind'], 'traveler'],
         paint: {
           'circle-radius': ['get', 'radius'],
-          'circle-color': 'rgba(232,89,12,0.85)',
+          'circle-color': dark ? '#7fb3d5' : '#1d5c85',
           'circle-opacity': ['get', 'opacity'],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.5,
           'circle-stroke-opacity': ['get', 'opacity'],
         },
+      });
+      map.addLayer({
+        id: 'fp-traveler-num',
+        type: 'symbol',
+        source: 'fp-anim',
+        filter: ['==', ['get', 'kind'], 'traveler'],
+        layout: {
+          'text-field': ['to-string', ['get', 'seq']],
+          'text-font': ['Open Sans Bold'],
+          'text-size': 9,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: { 'text-color': '#ffffff' },
       });
     };
     const onCityClick = (e: mapboxgl.MapMouseEvent) => {
@@ -450,6 +502,7 @@ export const FootprintMap = memo(function FootprintMap({
       coord: [number, number];
       radius: number;
       opacity: number;
+      seq?: number;
     } | null;
     const setAnim = (state: {
       coords?: [number, number][][];
@@ -474,7 +527,12 @@ export const FootprintMap = memo(function FootprintMap({
         if (mark) {
           features.push({
             type: 'Feature',
-            properties: { kind, radius: mark.radius, opacity: mark.opacity },
+            properties: {
+              kind,
+              radius: mark.radius,
+              opacity: mark.opacity,
+              seq: mark.seq ?? 0,
+            },
             geometry: { type: 'Point', coordinates: mark.coord },
           });
         }
@@ -538,7 +596,7 @@ export const FootprintMap = memo(function FootprintMap({
         type: 'line',
         source: 'fp-tracks',
         paint: {
-          'line-color': '#f97316',
+          'line-color': dark ? '#7fb3d5' : '#1d5c85',
           'line-opacity': 0.55,
           'line-width': 1.8,
         },
@@ -646,6 +704,35 @@ export const FootprintMap = memo(function FootprintMap({
       });
       overviewZoomRef.current = map.getZoom();
     }
+    const overviewCenter = map.getCenter();
+    const overviewZoom = map.getZoom();
+    const returnToOverview = (animate = true) => {
+      map.easeTo({
+        center: overviewCenter,
+        zoom: overviewZoom,
+        padding: { top: 0, bottom: 0, left: 0, right: 0 },
+        duration: animate && !reduced ? 700 : 0,
+      });
+    };
+    // Gentle camera follow: centre drifts a fraction of the way
+    // toward the line head and zoom breathes slightly, so the tour
+    // feels alive without losing the global route. Programmatic
+    // jumpTo carries no originalEvent, so it never self-interrupts.
+    const followCamera = (head: [number, number], push = 0) => {
+      const cur = map.getCenter();
+      const targetLng =
+        overviewCenter.lng + (head[0] - overviewCenter.lng) * 0.22;
+      const targetLat =
+        overviewCenter.lat + (head[1] - overviewCenter.lat) * 0.22;
+      map.jumpTo({
+        center: [
+          cur.lng + (targetLng - cur.lng) * 0.06,
+          cur.lat + (targetLat - cur.lat) * 0.06,
+        ],
+        zoom:
+          map.getZoom() + (overviewZoom + 0.28 + push - map.getZoom()) * 0.04,
+      });
+    };
     // tEdge is where the line head first touches the destination
     // circle's edge. For revisits the drawn line stops there and the
     // traveller ball rolls in and fuses; for first visits the circle
@@ -667,6 +754,8 @@ export const FootprintMap = memo(function FootprintMap({
     }
 
     if (reduced || !legs.length || finishedForRef.current === cities) {
+      currentSegRef.current = cities.length - 1;
+      setCurrentSeg(cities.length - 1);
       setAnim({ coords: legs.map((l) => l.pts), cities: merged });
       finishedForRef.current = cities;
       return cleanup;
@@ -764,6 +853,9 @@ export const FootprintMap = memo(function FootprintMap({
       cancelAnimationFrame(rafRef.current);
       setAnim({ coords: legs.map((l) => l.pts), cities: merged });
       finishedForRef.current = cities;
+      currentSegRef.current = cities.length - 1;
+      setCurrentSeg(cities.length - 1);
+      returnToOverview();
     };
     const INTERRUPT_EVENTS = [
       'dragstart',
@@ -833,6 +925,10 @@ export const FootprintMap = memo(function FootprintMap({
         }
       }
       const leg = legs[idx];
+      if (currentSegRef.current !== idx + 1) {
+        currentSegRef.current = idx + 1;
+        setCurrentSeg(idx + 1);
+      }
       const legElapsed = elapsed - leg.startMs;
       const dest = centre.get(leg.dest)!;
       const coords: [number, number][][] = legs.slice(0, idx).map((l) => l.pts);
@@ -848,6 +944,7 @@ export const FootprintMap = memo(function FootprintMap({
         // head advances by distance at the constant visual speed.
         const t = legElapsed / leg.drawMs;
         const headFrac = (leg.revisit ? leg.edgeFrac : 1) * t;
+        followCamera(headAt(leg, headFrac));
         coords.push(partial(headFrac));
         if (!leg.revisit && arrivedFlag[idx]) {
           // Head touched the circle edge: circle + count + label are
@@ -860,7 +957,12 @@ export const FootprintMap = memo(function FootprintMap({
           const r = radiusFor(leg.countAfter);
           setAnim({
             coords,
-            traveler: { coord: headAt(leg, headFrac), radius: 7, opacity: 0.9 },
+            traveler: {
+              coord: headAt(leg, headFrac),
+              radius: 8.5,
+              opacity: 0.95,
+              seq: idx + 2,
+            },
             pulse: {
               coord: [dest.lng, dest.lat],
               radius: r * (0.7 + 1.6 * p),
@@ -873,7 +975,12 @@ export const FootprintMap = memo(function FootprintMap({
         } else {
           setAnim({
             coords,
-            traveler: { coord: headAt(leg, headFrac), radius: 7, opacity: 0.9 },
+            traveler: {
+              coord: headAt(leg, headFrac),
+              radius: 8.5,
+              opacity: 0.95,
+              seq: idx + 2,
+            },
             cities: shown,
           });
         }
@@ -881,6 +988,7 @@ export const FootprintMap = memo(function FootprintMap({
         // Arrival: fuse with the existing circle (revisit) or pop in
         // with a pulse ring (first visit).
         const t = Math.min(1, (legElapsed - leg.drawMs) / leg.fuseMs);
+        followCamera([dest.lng, dest.lat], 0.18 * Math.sin(Math.PI * t));
         if (leg.revisit) {
           // Roll-in continues at the same visual speed (linear in
           // distance); only the ball growth/pulse ease.
@@ -927,6 +1035,9 @@ export const FootprintMap = memo(function FootprintMap({
         // Finished: full route, final totals, no traveller/pulse.
         setAnim({ coords: legs.map((l) => l.pts), cities: merged });
         finishedForRef.current = cities;
+        currentSegRef.current = cities.length - 1;
+        setCurrentSeg(cities.length - 1);
+        returnToOverview();
         return;
       }
       rafRef.current = requestAnimationFrame(tick);
@@ -998,7 +1109,10 @@ export const FootprintMap = memo(function FootprintMap({
         role="img"
         aria-label={zh ? '城市足迹地图' : 'City footprint map'}
       />
-      <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
+      <div
+        ref={stripRef}
+        className="mt-3 flex items-center gap-2 overflow-x-auto pb-1"
+      >
         <button
           aria-pressed={selected === null}
           onClick={() => {
@@ -1012,12 +1126,14 @@ export const FootprintMap = memo(function FootprintMap({
         {cities.map((c, i) => (
           <button
             key={`${c.city}-${c.first}`}
+            data-seg={i}
             aria-pressed={selected === i}
+            aria-current={currentSeg === i ? 'true' : undefined}
             onClick={() => {
               setSelectedMerged(null);
               setSelected(selected === i ? null : i);
             }}
-            className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-[var(--color-bg)] ${selected === i ? 'bg-[var(--color-bg)] font-medium' : ''}`}
+            className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-[var(--color-bg)] ${currentSeg === i && selected === null ? 'bg-[#14506e] font-medium text-white' : selected === i ? 'bg-[var(--color-bg)] font-medium' : ''}`}
           >
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#14506e] text-[10px] font-semibold text-white">
               {i + 1}
