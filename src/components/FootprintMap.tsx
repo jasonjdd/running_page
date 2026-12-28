@@ -578,6 +578,19 @@ export const FootprintMap = memo(function FootprintMap({
       countBefore: number;
       countAfter: number;
       tEdge: number;
+      // Per-leg timing, filled in after the overview fit: the head
+      // advances at one constant visual speed, so duration is
+      // proportional to the leg's on-screen length.
+      distPx: number;
+      drawMs: number;
+      fuseMs: number;
+      startMs: number;
+      // Cumulative on-screen length at each sampled point, and the
+      // distance fraction where the head touches the circle edge.
+      // The bezier parameter is not arc-length uniform, so the head
+      // is placed by distance, not by parameter.
+      cumPx: number[];
+      edgeFrac: number;
     }
     const legs: Leg[] = [];
     const seen = new Set<string>([cities[0].city]);
@@ -607,6 +620,12 @@ export const FootprintMap = memo(function FootprintMap({
         countBefore: before,
         countAfter: before + cities[i].count,
         tEdge: 1,
+        distPx: 0,
+        drawMs: 0,
+        fuseMs: 0,
+        startMs: 0,
+        cumPx: [],
+        edgeFrac: 1,
       });
       seen.add(dest);
       cumCount.set(dest, before + cities[i].count);
@@ -672,28 +691,89 @@ export const FootprintMap = memo(function FootprintMap({
     };
     arrive(cities[0]);
 
-    // Slower, steadier tour: ~15s for a typical 20-leg year, capped
-    // so many-leg years stay watchable and few-leg years don't crawl.
-    const segMs =
-      legs.length > 40
-        ? 460
-        : legs.length > 25
-          ? 580
-          : legs.length > 12
-            ? 720
-            : 900;
-    const drawMs = segMs * 0.68;
-    const fuseMs = segMs - drawMs;
-    const initialMs = fuseMs;
-    const totalMs = initialMs + legs.length * segMs;
+    // Constant visual speed: the head advances at the same on-screen
+    // pace on every leg, so each leg's duration is proportional to
+    // its projected length — short hops no longer crawl and long
+    // hauls no longer fly. Total duration is whatever that adds up
+    // to; watching the tour is the point. Arrival pauses are short
+    // and identical so they never break the flow.
+    const SPEED_PX_PER_SEC = 230;
+    const ARRIVE_PAUSE_MS = 170;
+    const initialMs = 260;
+    let cursorMs = initialMs;
+    for (const leg of legs) {
+      const cumPx = [0];
+      let prev = map.project(leg.pts[0]);
+      for (const pt of leg.pts.slice(1)) {
+        const p = map.project(pt);
+        cumPx.push(
+          cumPx[cumPx.length - 1] + Math.hypot(p.x - prev.x, p.y - prev.y)
+        );
+        prev = p;
+      }
+      leg.cumPx = cumPx;
+      leg.distPx = cumPx[cumPx.length - 1];
+      // Distance fraction at the circle edge (tEdge is a bezier
+      // parameter; convert through the sampled cumulative lengths).
+      const edgeIdx = Math.min(
+        leg.pts.length - 1,
+        Math.round(leg.tEdge * (leg.pts.length - 1))
+      );
+      leg.edgeFrac = leg.distPx ? cumPx[edgeIdx] / leg.distPx : 1;
+      // Revisits draw only to the circle edge; the remaining roll-in
+      // is part of the fuse phase at the same speed.
+      const drawFrac = leg.revisit ? leg.edgeFrac : 1;
+      leg.drawMs = Math.max(
+        120,
+        ((leg.distPx * drawFrac) / SPEED_PX_PER_SEC) * 1000
+      );
+      leg.fuseMs = leg.revisit
+        ? ((leg.distPx * (1 - leg.edgeFrac)) / SPEED_PX_PER_SEC) * 1000 + 120
+        : ARRIVE_PAUSE_MS;
+      leg.startMs = cursorMs;
+      cursorMs += leg.drawMs + leg.fuseMs;
+    }
+    // Head position at a distance fraction along a leg.
+    const headAt = (leg: Leg, frac: number): [number, number] => {
+      const target = Math.min(1, Math.max(0, frac)) * leg.distPx;
+      let i = 1;
+      while (i < leg.cumPx.length - 1 && leg.cumPx[i] < target) i++;
+      const segLen = leg.cumPx[i] - leg.cumPx[i - 1] || 1;
+      const f = (target - leg.cumPx[i - 1]) / segLen;
+      const [x1, y1] = leg.pts[i - 1];
+      const [x2, y2] = leg.pts[i];
+      return [x1 + (x2 - x1) * f, y1 + (y2 - y1) * f];
+    };
+    const totalMs = cursorMs;
     const arrivedFlag = new Array<boolean>(legs.length).fill(false);
     const countedFlag = new Array<boolean>(legs.length).fill(false);
     const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
     const start = performance.now();
 
+    // User map interaction interrupts the tour and shows everything
+    // at once. Only events carrying an originalEvent are user-driven
+    // (programmatic fitBounds/easeTo must not self-interrupt).
+    let interrupted = false;
+    const interrupt = (e: { originalEvent?: unknown }) => {
+      if (interrupted || !e.originalEvent) return;
+      interrupted = true;
+      cancelAnimationFrame(rafRef.current);
+      setAnim({ coords: legs.map((l) => l.pts), cities: merged });
+      finishedForRef.current = cities;
+    };
+    const INTERRUPT_EVENTS = [
+      'dragstart',
+      'zoomstart',
+      'wheel',
+      'dblclick',
+      'rotatestart',
+      'pitchstart',
+    ] as const;
+    for (const ev of INTERRUPT_EVENTS) map.on(ev, interrupt);
+
     let lastDraw = 0;
     const tick = (now: number) => {
-      if (gen !== animGenRef.current) return; // superseded: stop dead
+      if (interrupted || gen !== animGenRef.current) return; // stop dead
       const elapsed = now - start;
       // Cap source updates at ~30fps: flooding the GeoJSON worker at
       // 60fps makes rendered frames lag the clock unevenly.
@@ -704,19 +784,22 @@ export const FootprintMap = memo(function FootprintMap({
       lastDraw = now;
       // Process every transition up to now (frame drops included).
       for (let i = 0; i < legs.length; i++) {
-        const legStart = initialMs + i * segMs;
+        const legI = legs[i];
         if (
           !arrivedFlag[i] &&
           elapsed >=
-            legStart +
-              drawMs * (legs[i].revisit ? 1 : Math.min(legs[i].tEdge, 0.92))
+            legI.startMs +
+              legI.drawMs * (legI.revisit ? 1 : Math.min(legI.edgeFrac, 0.92))
         ) {
           arrivedFlag[i] = true;
-          if (!legs[i].revisit) arrive(cities[i + 1]);
+          if (!legI.revisit) arrive(cities[i + 1]);
         }
-        if (!countedFlag[i] && elapsed >= legStart + drawMs + fuseMs / 2) {
+        if (
+          !countedFlag[i] &&
+          elapsed >= legI.startMs + legI.drawMs + legI.fuseMs / 2
+        ) {
           countedFlag[i] = true;
-          if (legs[i].revisit) arrive(cities[i + 1]);
+          if (legI.revisit) arrive(cities[i + 1]);
         }
       }
       const shown = order.map((city) => cum.get(city)!);
@@ -738,38 +821,42 @@ export const FootprintMap = memo(function FootprintMap({
         return;
       }
 
-      const idx = Math.min(
-        legs.length - 1,
-        Math.floor((elapsed - initialMs) / segMs)
-      );
+      let idx = legs.length - 1;
+      for (let i = 0; i < legs.length; i++) {
+        if (elapsed < legs[i].startMs + legs[i].drawMs + legs[i].fuseMs) {
+          idx = i;
+          break;
+        }
+      }
       const leg = legs[idx];
-      const legElapsed = elapsed - initialMs - idx * segMs;
+      const legElapsed = elapsed - leg.startMs;
       const dest = centre.get(leg.dest)!;
       const coords: [number, number][][] = legs.slice(0, idx).map((l) => l.pts);
-      const partial = (headT: number) => {
-        const n = Math.max(2, Math.ceil(leg.pts.length * headT));
-        return [...leg.pts.slice(0, n - 1), leg.at(headT)];
+      const partial = (frac: number) => {
+        const target = frac * leg.distPx;
+        const done = leg.pts.filter((_, i) => leg.cumPx[i] < target);
+        return [...done, headAt(leg, frac)];
       };
 
-      if (legElapsed < drawMs) {
+      if (legElapsed < leg.drawMs) {
         // Drawing: line head and traveller ball are the same point in
-        // the same atomic update; the line can never run ahead.
-        const t = legElapsed / drawMs;
-        const headT = (leg.revisit ? leg.tEdge : 1) * t;
-        coords.push(partial(headT));
+        // the same atomic update; the line can never run ahead. The
+        // head advances by distance at the constant visual speed.
+        const t = legElapsed / leg.drawMs;
+        const headFrac = (leg.revisit ? leg.edgeFrac : 1) * t;
+        coords.push(partial(headFrac));
         if (!leg.revisit && arrivedFlag[idx]) {
           // Head touched the circle edge: circle + count + label are
           // already shown in this same frame, growing with the pulse
           // while the line completes to the centre.
           const p = Math.min(
             1,
-            (legElapsed - drawMs * leg.tEdge) /
-              Math.max(1, drawMs * (1 - leg.tEdge))
+            (headFrac - leg.edgeFrac) / Math.max(0.01, 1 - leg.edgeFrac)
           );
           const r = radiusFor(leg.countAfter);
           setAnim({
             coords,
-            traveler: { coord: leg.at(headT), radius: 7, opacity: 0.9 },
+            traveler: { coord: headAt(leg, headFrac), radius: 7, opacity: 0.9 },
             pulse: {
               coord: [dest.lng, dest.lat],
               radius: r * (0.7 + 1.6 * p),
@@ -782,22 +869,24 @@ export const FootprintMap = memo(function FootprintMap({
         } else {
           setAnim({
             coords,
-            traveler: { coord: leg.at(headT), radius: 7, opacity: 0.9 },
+            traveler: { coord: headAt(leg, headFrac), radius: 7, opacity: 0.9 },
             cities: shown,
           });
         }
       } else if (elapsed < totalMs) {
         // Arrival: fuse with the existing circle (revisit) or pop in
         // with a pulse ring (first visit).
-        const t = Math.min(1, (legElapsed - drawMs) / fuseMs);
+        const t = Math.min(1, (legElapsed - leg.drawMs) / leg.fuseMs);
         if (leg.revisit) {
-          const headT = leg.tEdge + (1 - leg.tEdge) * easeOut(t);
-          coords.push(partial(headT));
+          // Roll-in continues at the same visual speed (linear in
+          // distance); only the ball growth/pulse ease.
+          const headFrac = leg.edgeFrac + (1 - leg.edgeFrac) * t;
+          coords.push(partial(headFrac));
           const rAfter = radiusFor(leg.countAfter);
           setAnim({
             coords,
             traveler: {
-              coord: leg.at(headT),
+              coord: headAt(leg, headFrac),
               radius: 7 + (rAfter - 7) * easeOut(t),
               opacity: 0.9 * (1 - t),
             },
@@ -839,7 +928,10 @@ export const FootprintMap = memo(function FootprintMap({
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-    return cleanup;
+    return () => {
+      for (const ev of INTERRUPT_EVENTS) map.off(ev, interrupt);
+      cleanup();
+    };
   }, [cities, merged, selectedCity, mapReady, dark]);
 
   return (
