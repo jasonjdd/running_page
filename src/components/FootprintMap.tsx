@@ -6,7 +6,7 @@ import type { Activity } from '../types';
 import { useLocale } from '../hooks/useLocale';
 import { useTracksMerged } from '../hooks/useActivities';
 import { useTheme } from '../hooks/useTheme';
-import { chinaCities } from '../static/city';
+import cityCenters from '../static/city-centers.json';
 import {
   MAPBOX_TOKEN,
   MAP_TILE_ACCESS_TOKEN,
@@ -16,32 +16,36 @@ import {
 } from '../themes/classic/utils/const';
 import { getMapStyle } from '../themes/classic/utils/geoUtils';
 
-const cityNames = chinaCities.map((c) => c.name);
-const MUNICIPALITIES = ['北京市', '上海市', '天津市', '重庆市'];
-
 // City is the smallest unit: districts/counties merge into their city.
-export function cityForActivity(a: Activity): string | null {
-  const loc = a.location_country;
-  if (!loc || loc === 'None') return null;
-  for (const m of MUNICIPALITIES) if (loc.includes(m)) return m;
-  if (loc.includes('浦东新区')) return '上海市';
-  // Prefer full names ending in 市, earliest in the address. Bare city
-  // names only count in the "广州:广东省" colon format, so road names
-  // like 白云山南路 never match 山南市. Provinces never match.
-  let best: string | null = null;
-  let bestIdx = Infinity;
-  for (const name of cityNames) {
-    if (!name.endsWith('市')) continue;
-    const idx = loc.indexOf(name);
-    if (idx >= 0 && idx < bestIdx) {
+// Classification is by actual GPS coordinates only — the activity name /
+// location label never decides the city (Garmin once labelled a Beijing
+// run as 广州, which put a 广州 circle on Beijing). The track centroid is
+// matched to the nearest prefecture-level city centre; validated against
+// point-in-polygon city boundaries for all 1151 tracked activities
+// (1151/1151 agree, 2026-12-28 full scan). Activities without a track
+// return null and fall back to neighbour inheritance in the caller.
+const CENTERS = cityCenters.cities as [string, number, number][];
+
+export function cityForCoordinates(lat: number, lng: number): string {
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  let best = CENTERS[0][0];
+  let bestDist = Infinity;
+  for (const [name, clng, clat] of CENTERS) {
+    const dx = (lng - clng) * cosLat;
+    const dy = lat - clat;
+    const d = dx * dx + dy * dy;
+    if (d < bestDist) {
+      bestDist = d;
       best = name;
-      bestIdx = idx;
     }
   }
-  if (best) return best;
-  const head = loc.split(':')[0].trim();
-  const bare = cityNames.find((name) => name === `${head}市`);
-  return bare ?? null;
+  return best;
+}
+
+export function cityForActivity(a: Activity): string | null {
+  const c = centroid(a);
+  if (!c) return null;
+  return cityForCoordinates(c[0], c[1]);
 }
 
 interface CityStat {

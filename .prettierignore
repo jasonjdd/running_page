@@ -8,3 +8,4 @@ imported.json
 src/static/weather.json
 src/static/activities-lite.json
 src/static/tracks-*.json
+src/static/city-centers.json
