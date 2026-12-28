@@ -118,6 +118,7 @@
   white-space: nowrap;
 }
 .label {
+  background: var(--color-card);
   gap: 6px;
   padding: 6px 9px;
   font-weight: 650;
@@ -263,8 +264,8 @@
   }
   .tour[data-play='true'] .stop::after {
     content: '';
-    width: 26px;
-    height: 26px;
+    width: var(--circle-size, 26px);
+    height: var(--circle-size, 26px);
     border: 1px solid var(--accent);
     pointer-events: none;
     animation: ripple 920ms cubic-bezier(0.18, 0.68, 0.32, 1) var(--arrival)

@@ -24,7 +24,7 @@ const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
 // Keep close stops individually selectable at overview zoom. The offset
 // vanishes as soon as zooming reveals enough space between the anchors.
-function placeBadges(points: Point[], spacing: number) {
+function placeBadges(points: Point[], spacing: number, radii: number[] = []) {
   // Revisit segments share one anchor: lay out unique anchors only, so
   // coincident stops stay coincident instead of being pushed apart by
   // neighbouring cities one copy at a time.
@@ -36,6 +36,15 @@ function placeBadges(points: Point[], spacing: number) {
     return unique.length - 1;
   });
   const badges = unique.map(({ x, y }) => ({ x, y }));
+  // Merged same-city circles grow with activity count; keep neighbouring
+  // cities' badges clear of a big circle instead of letting it cover
+  // them (nearby cities stay separate, never merged).
+  const uniqueRadii = unique.map((_, ui) =>
+    Math.max(
+      0,
+      ...points.map((_, pi) => (owner[pi] === ui ? (radii[pi] ?? 0) : 0))
+    )
+  );
   for (let pass = 0; pass < 18; pass++) {
     let changed = false;
     for (const [i, a] of badges.entries()) {
@@ -45,7 +54,8 @@ function placeBadges(points: Point[], spacing: number) {
         // coincident on the real coordinate instead of repelling them
         // across the map (upstream stops are unique cities).
         if (distance(a, b) < 0.1) continue;
-        const gap = spacing - distance(a, b);
+        const need = Math.max(spacing, uniqueRadii[i] + uniqueRadii[j] + 4);
+        const gap = need - distance(a, b);
         if (gap < 0.1) continue;
         const angle = Math.atan2(a.y - b.y, a.x - b.x);
         const dx = (Math.cos(angle) * gap) / 2;
@@ -93,7 +103,7 @@ function makeArc(a: Point, b: Point, width: number, height: number) {
 export function projectTour(
   map: TourMap,
   { stops, isTotal }: Tour,
-  cities: { city: string; distance: string }[]
+  cities: { city: string; distance: string; radius?: number }[]
 ) {
   const { clientWidth: width, clientHeight: height } = map.getContainer();
   const compact = width < 540;
@@ -101,7 +111,8 @@ export function projectTour(
   const anchors = stops.map((stop) => map.project(stop.center));
   const badges = placeBadges(
     anchors,
-    dense ? (compact ? 27 : 34) : compact ? 32 : 40
+    dense ? (compact ? 27 : 34) : compact ? 32 : 40,
+    cities.map((c) => c.radius ?? 0)
   );
   const arcs = badges
     .slice(1)

@@ -216,17 +216,33 @@ export const FootprintMap = memo(function FootprintMap({
     play: boolean;
   } | null>(null);
 
-  const tourCities = useMemo(
-    () =>
-      cities.map((c) => ({
+  // Same-city revisits merge into one circle: each segment still
+  // arrives in sequence (segment order lives in the dock strip), but
+  // the circle shows the cumulative activity count for that city, its
+  // radius grows with sqrt(count) (area ∝ count, clamped so Beijing's
+  // 1000+ runs don't cover the map), and the pill label shows the
+  // cumulative kilometres. Nearby cities never merge.
+  const tourCities = useMemo(() => {
+    const cum = new Map<string, { count: number; km: number }>();
+    const fmt = (km: number) =>
+      km >= 100 ? Math.round(km).toLocaleString('en-US') : km.toFixed(1);
+    return cities.map((c) => {
+      const prev = cum.get(c.city) ?? { count: 0, km: 0 };
+      const count = prev.count + c.count;
+      const km = prev.km + c.km;
+      cum.set(c.city, { count, km });
+      const radius = Math.min(26, Math.max(10, 6 + 0.65 * Math.sqrt(count)));
+      return {
         city: c.city.replace(/市$/, ''),
-        distance:
-          c.km >= 100
-            ? Math.round(c.km).toLocaleString('en-US')
-            : c.km.toFixed(1),
-      })),
-    [cities]
-  );
+        distance: fmt(km),
+        segmentDistance: fmt(c.km),
+        count,
+        diameter: radius * 2,
+        radius,
+        fontSize: count >= 1000 ? 12 : count >= 100 ? 11 : 13,
+      };
+    });
+  }, [cities]);
 
   // Create the real tile map once; style follows the app theme.
   useEffect(() => {
@@ -578,6 +594,16 @@ export const FootprintMap = memo(function FootprintMap({
   // Nested dashes taper the moving highlight along the curve (upstream).
   const tailLengths = [0.145, 0.108, 0.076, 0.049, 0.027];
   const showFrame = !selectedCity && frame?.cities === cities ? frame : null;
+  // One pill position per city: revisit layers stack exactly on the
+  // previous layer (later, wider pill covers the earlier one), so the
+  // label updates in place instead of scattering duplicate pills.
+  const cityLabels = new Map<
+    string,
+    { x: number; y: number; leader: boolean }
+  >();
+  showFrame?.points.forEach((p, i) => {
+    if (p.label) cityLabels.set(cities[i].city, p.label);
+  });
 
   return (
     <section
@@ -708,62 +734,77 @@ export const FootprintMap = memo(function FootprintMap({
                   )
               )}
             </svg>
-            {showFrame.points.map(({ x, y, arrival, label }, i) => (
-              <button
-                key={`${cities[i].city}-${cities[i].first}`}
-                type="button"
-                aria-label={`${i + 1} · ${tourCities[i].city} · ${tourCities[i].distance} km · ${cities[i].count}${zh ? '次' : ' runs'}`}
-                onMouseEnter={() => setHovered(i)}
-                onMouseLeave={() => setHovered(null)}
-                onFocus={() => setHovered(i)}
-                onBlur={() => setHovered(null)}
-                onClick={() => selectStop(i)}
-                className={styles.stop}
-                style={
-                  {
-                    left: x,
-                    top: y,
-                    '--arrival': `${arrival}ms`,
-                  } as CSSProperties
-                }
-                data-highlight={
-                  hovered === i || (hovered === null && currentSeg === i)
-                }
-                data-muted={hovered !== null && hovered !== i}
-                onAnimationStart={(e) => {
-                  if (e.target === e.currentTarget) highlight(i);
-                }}
-              >
-                {label?.leader && (
+            {showFrame.points.map(({ x, y, arrival }, i) => {
+              const label = cityLabels.get(cities[i].city);
+              const t = tourCities[i];
+              return (
+                <button
+                  key={`${cities[i].city}-${cities[i].first}`}
+                  type="button"
+                  aria-label={`${i + 1} · ${t.city} · ${t.distance} km · ${t.count}${zh ? '次' : ' runs'}`}
+                  onMouseEnter={() => setHovered(i)}
+                  onMouseLeave={() => setHovered(null)}
+                  onFocus={() => setHovered(i)}
+                  onBlur={() => setHovered(null)}
+                  onClick={() => selectStop(i)}
+                  className={styles.stop}
+                  style={
+                    {
+                      left: x,
+                      top: y,
+                      zIndex: i + 1,
+                      width: Math.max(34, t.diameter),
+                      height: Math.max(34, t.diameter),
+                      '--arrival': `${arrival}ms`,
+                      '--circle-size': `${t.diameter}px`,
+                    } as CSSProperties
+                  }
+                  data-highlight={
+                    hovered === i || (hovered === null && currentSeg === i)
+                  }
+                  data-muted={hovered !== null && hovered !== i}
+                  onAnimationStart={(e) => {
+                    if (e.target === e.currentTarget) highlight(i);
+                  }}
+                >
+                  {label?.leader && (
+                    <span
+                      className={styles.leader}
+                      style={{
+                        width: Math.hypot(label.x, label.y),
+                        transform: `rotate(${Math.atan2(label.y, label.x)}rad)`,
+                      }}
+                    />
+                  )}
                   <span
-                    className={styles.leader}
+                    className={styles.number}
                     style={{
-                      width: Math.hypot(label.x, label.y),
-                      transform: `rotate(${Math.atan2(label.y, label.x)}rad)`,
+                      width: t.diameter,
+                      height: t.diameter,
+                      fontSize: t.fontSize,
                     }}
-                  />
-                )}
-                <span className={styles.number}>{i + 1}</span>
-                {(label || hovered === i || currentSeg === i) && (
-                  <span
-                    className={styles.label}
-                    style={
-                      label
-                        ? {
-                            left: `calc(50% + ${label.x}px)`,
-                            top: `calc(50% + ${label.y}px)`,
-                          }
-                        : { top: -16, pointerEvents: 'none' }
-                    }
                   >
-                    {tourCities[i].city}
-                    <span className={styles.distance}>
-                      {tourCities[i].distance} km
-                    </span>
+                    {t.count}
                   </span>
-                )}
-              </button>
-            ))}
+                  {(label || hovered === i || currentSeg === i) && (
+                    <span
+                      className={styles.label}
+                      style={
+                        label
+                          ? {
+                              left: `calc(50% + ${label.x}px)`,
+                              top: `calc(50% + ${label.y}px)`,
+                            }
+                          : { top: -16, pointerEvents: 'none' }
+                      }
+                    >
+                      {t.city}
+                      <span className={styles.distance}>{t.distance} km</span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
             {cities.length > 1 && (
               <div className={styles.dock}>
                 {showFrame.play && (
@@ -796,7 +837,7 @@ export const FootprintMap = memo(function FootprintMap({
                   {zh ? '全部' : 'All'} ({cities.length})
                 </button>
                 <div className={styles.strip} ref={dockRef}>
-                  {tourCities.map(({ city, distance }, i) => (
+                  {tourCities.map(({ city, segmentDistance }, i) => (
                     <button
                       type="button"
                       key={`${cities[i].city}-${cities[i].first}`}
@@ -809,7 +850,8 @@ export const FootprintMap = memo(function FootprintMap({
                     >
                       <span className={styles.index}>{i + 1}</span>
                       <span className={styles.details}>
-                        {city} <span className={styles.km}>{distance} km</span>
+                        {city}{' '}
+                        <span className={styles.km}>{segmentDistance} km</span>
                         {year === 'all' && (
                           <time dateTime={cities[i].first}>
                             {cities[i].first}
