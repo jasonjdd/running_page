@@ -1,5 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { resetActivityData } from '../hooks/useActivities';
+import {
+  forceReloadBypassingCache,
+  isChunkLoadError,
+  reloadOnceForChunkError,
+} from '../utils/chunkRecovery';
 
 interface Props {
   children: ReactNode;
@@ -7,6 +11,7 @@ interface Props {
 interface State {
   hasError: boolean;
   message: string;
+  recovering: boolean;
 }
 
 /**
@@ -15,25 +20,41 @@ interface State {
  * activities.json load degrades gracefully instead of blanking the page.
  */
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false, message: '' };
+  state: State = { hasError: false, message: '', recovering: false };
 
   static getDerivedStateFromError(error: unknown): State {
     return {
       hasError: true,
       message: error instanceof Error ? error.message : String(error),
+      recovering: isChunkLoadError(error),
     };
   }
 
   componentDidCatch(error: unknown, _info: ErrorInfo) {
     console.error('ErrorBoundary caught:', error);
+    if (isChunkLoadError(error) && !reloadOnceForChunkError()) {
+      this.setState({ recovering: false });
+    }
   }
 
   private handleRetry = () => {
-    resetActivityData();
-    this.setState({ hasError: false, message: '' });
+    forceReloadBypassingCache();
   };
 
   render() {
+    if (this.state.hasError && this.state.recovering) {
+      return (
+        <div
+          className="flex min-h-screen items-center justify-center"
+          style={{
+            backgroundColor: 'var(--color-bg, #0d1117)',
+            color: 'var(--color-muted, #8b949e)',
+          }}
+        >
+          <p className="text-sm">Updating to the latest version…</p>
+        </div>
+      );
+    }
     if (this.state.hasError) {
       return (
         <div

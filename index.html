@@ -2,6 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Best-effort only: GitHub Pages sends its own cache headers and some
+         browsers ignore meta cache directives for the main document. The
+         chunk-recovery reload in src/utils/chunkRecovery.ts is the real
+         safeguard against a stale index.html after deployment. -->
+    <meta http-equiv="Cache-Control" content="no-cache" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <script>
       (function () {
         const basePath = '%BASE_URL%';
