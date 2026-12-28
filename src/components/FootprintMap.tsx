@@ -337,9 +337,11 @@ export const FootprintMap = memo(function FootprintMap({
         source: 'fp-cities',
         paint: {
           'circle-radius': ['get', 'radius'],
-          'circle-color': 'rgba(20,80,110,0.08)',
+          'circle-color': 'rgba(20,80,110,0.16)',
+          'circle-opacity': 1,
           'circle-stroke-color': '#14506e',
-          'circle-stroke-width': 2,
+          'circle-stroke-width': 2.5,
+          'circle-stroke-opacity': 1,
         },
       });
       map.addLayer({
@@ -656,8 +658,17 @@ export const FootprintMap = memo(function FootprintMap({
     };
     arrive(cities[0]);
 
-    const segMs = legs.length > 30 ? 380 : legs.length > 15 ? 540 : 820;
-    const drawMs = segMs * 0.62;
+    // Slower, steadier tour: ~15s for a typical 20-leg year, capped
+    // so many-leg years stay watchable and few-leg years don't crawl.
+    const segMs =
+      legs.length > 40
+        ? 460
+        : legs.length > 25
+          ? 580
+          : legs.length > 12
+            ? 720
+            : 900;
+    const drawMs = segMs * 0.68;
     const fuseMs = segMs - drawMs;
     const initialMs = fuseMs;
     const totalMs = initialMs + legs.length * segMs;
@@ -674,7 +685,9 @@ export const FootprintMap = memo(function FootprintMap({
         const legStart = initialMs + i * segMs;
         if (
           !arrivedFlag[i] &&
-          elapsed >= legStart + drawMs * (legs[i].revisit ? 1 : legs[i].tEdge)
+          elapsed >=
+            legStart +
+              drawMs * (legs[i].revisit ? 1 : Math.min(legs[i].tEdge, 0.92))
         ) {
           arrivedFlag[i] = true;
           if (!legs[i].revisit) arrive(cities[i + 1]);
@@ -689,7 +702,7 @@ export const FootprintMap = memo(function FootprintMap({
       if (elapsed < initialMs) {
         const t = elapsed / initialMs;
         const c0 = shown[0];
-        setCities(shown, c0.city, 0.6 + 0.55 * Math.sin((Math.PI / 2) * t));
+        setCities(shown, c0.city, 1 + 0.18 * Math.sin((Math.PI / 2) * t));
         pulseSource.setData(
           pointData(
             [c0.lng, c0.lat],
@@ -735,7 +748,7 @@ export const FootprintMap = memo(function FootprintMap({
           pulseSource.setData(
             pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * p), 0.9 * (1 - p))
           );
-          setCities(shown, leg.dest, 0.85 + 0.3 * Math.sin((Math.PI / 2) * p));
+          setCities(shown, leg.dest, 1 + 0.18 * Math.sin((Math.PI / 2) * p));
         } else {
           pulseSource.setData(pointData(null, 0, 0));
           setCities(shown);
@@ -774,7 +787,7 @@ export const FootprintMap = memo(function FootprintMap({
           pulseSource.setData(
             pointData([dest.lng, dest.lat], r * (0.7 + 1.6 * t), 0.9 * (1 - t))
           );
-          setCities(shown, leg.dest, 1.15 - 0.15 * easeOut(t));
+          setCities(shown, leg.dest, 1.18 - 0.18 * easeOut(t));
         }
       } else {
         // Finished: full route, final totals, no traveller/pulse.
